@@ -26,6 +26,9 @@
 #   threads                            unresolved PR review threads as JSON
 #   reply COMMENT_ID FILE | resolve THREAD_ID
 #   wait-review [--timeout SECONDS]    block until a new PR review or comment lands
+#   wait-merge [--timeout SECONDS]     block until the PR is merged (exit 0) or closed (exit 4)
+#   after-merge                        once merged: fetch, switch to the target branch, fast-forward
+#   source-commit FILE                 commit an uncommitted write-up (the run's source) on this branch
 #   diagnose start --slug SLUG | status | end   diagnosis write-up, scratch dir, edit guard
 #   propose start --slug SLUG | status | end    proposal write-up, scratch dir, same edit guard
 #   fleet start PROPOSAL [--max N] [--dispatch external]   start a session per ready slice, each in its own worktree
@@ -44,6 +47,18 @@ die() { echo "shepherd: $*" >&2; exit 1; }
 
 require_active() { shepherd_is_active || die "no state for this branch; run \`shepherd init\` first"; }
 
+bootstrap_command() {
+  printf 'git symbolic-ref HEAD refs/heads/%s && git commit --allow-empty -m "chore: initial commit" && git push -u origin %s' "$1" "$1"
+}
+
+# A clone of an empty remote has no HEAD commit: no branch to start from and no
+# base for a PR.
+require_born() {
+  git rev-parse --verify --quiet HEAD >/dev/null && return 0
+  [[ -n "$(shepherd_root)" ]] || die "not inside a git repository"
+  die "this repository has no commits yet, so a PR has no base branch. With the user's yes, bootstrap it once: $(bootstrap_command "$(shepherd_target_branch)")"
+}
+
 repo_slug() { gh repo view --json nameWithOwner -q .nameWithOwner; }
 
 cmd_init() {
@@ -58,6 +73,7 @@ cmd_init() {
       *) die "init: unknown argument $1" ;;
     esac
   done
+  require_born
   dir=$(shepherd_dir) || die "not inside a git repository"
   mkdir -p "$dir"
 
@@ -121,6 +137,7 @@ cmd_branch_name() {
     esac
   done
   [[ -n "$summary" ]] || die "branch-name needs --summary"
+  require_born
   pattern=$(shepherd_config branch_pattern)
   if [[ -z "$pattern" ]]; then
     pattern='{type}/{ref}-{slug}'
@@ -620,6 +637,8 @@ guarded_session() {
         --arg scratch "$scratch" --arg now "$(shepherd_now)" \
         '{kind: $kind, slug: $slug, writeup: $writeup, docs_dir: $docs, scratch: $scratch, started: $now}' >"$file"
       printf 'writeup: %s\nscratch: %s\n' "$writeup" "$scratch"
+      git rev-parse --verify --quiet HEAD >/dev/null \
+        || printf 'note: this repository has no commits yet, so a PR has no base branch. Before /shepherd:run, with the user'"'"'s yes, bootstrap it once: %s\n' "$(bootstrap_command "$(shepherd_target_branch)")"
       ;;
     status)
       [[ -z "$active_kind" ]] && { echo "no active $noun"; return 0; }
@@ -683,6 +702,71 @@ cmd_wait_review() {
   exit 3
 }
 
+cmd_wait_merge() {
+  require_active
+  local timeout=86400 pr now
+  [[ "$1" == "--timeout" ]] && timeout="$2"
+  pr=$(shepherd_get pr)
+  [[ -n "$pr" ]] || die "no PR recorded"
+  now=$SECONDS
+  while :; do
+    case "$(gh pr view "$pr" --json state -q .state)" in
+      MERGED) echo "PR #$pr merged"; exit 0 ;;
+      CLOSED) echo "PR #$pr closed without merge"; exit 4 ;;
+    esac
+    (( SECONDS - now < timeout )) || break
+    sleep 60
+  done
+  echo "PR #$pr not merged after ${timeout}s"
+  exit 3
+}
+
+# The target branch can be checked out in one worktree only, so a linked
+# worktree (a fleet slice) whose target is checked out elsewhere stays put.
+cmd_after_merge() {
+  require_active
+  local pr target branch other
+  pr=$(shepherd_get pr)
+  [[ -n "$pr" ]] || die "no PR recorded"
+  [[ "$(gh pr view "$pr" --json state -q .state)" == MERGED ]] || die "PR #$pr is not merged"
+  target=$(shepherd_get target_branch)
+  branch=$(shepherd_branch)
+  other=$(git worktree list --porcelain | awk -v ref="branch refs/heads/$target" '/^worktree /{wt=substr($0,10)} $0==ref{print wt}')
+  [[ -z "$other" ]] && fleet_find 'any(.slices[]; .worktree == $r)' >/dev/null && other="a fleet slice (the lead continues)"
+  if [[ -n "$other" ]]; then
+    cmd_decision --title "PR #$pr merged" --decision "stayed on $branch" --why "$target is checked out in $other"
+    shepherd_set phase=done
+    echo "PR #$pr merged; $target is checked out in $other, so this worktree stays on $branch"
+    return 0
+  fi
+  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "the worktree has uncommitted changes; commit or stash them first"
+  git fetch --quiet origin "$target:$target" || die "could not fast-forward $target to origin/$target"
+  cmd_decision --title "PR #$pr merged" --decision "switched to $target at $(git rev-parse --short "$target")" --why "gh pr view: MERGED"
+  shepherd_set phase=done
+  git switch --quiet "$target" || { shepherd_set phase=waiting_merge; die "could not switch to $target"; }
+  echo "PR #$pr merged; on $target at $(git rev-parse --short HEAD)"
+}
+
+# A fleet slice reads the proposal from the main checkout, outside its own
+# worktree, so that file is left alone.
+cmd_source_commit() {
+  require_active
+  local file="${1%%#*}" abs scope title
+  [[ -f "$file" ]] || die "source-commit FILE: no file $file"
+  abs=$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")
+  [[ "$abs" == "$(cd "$(shepherd_root)" && pwd -P)/"* ]] || { echo "$file is outside this worktree; not committed"; return 0; }
+  git check-ignore -q -- "$abs" && ! git ls-files --error-unmatch -- "$abs" >/dev/null 2>&1 \
+    && { echo "$file is ignored by git; not committed"; return 0; }
+  [[ -n "$(git status --porcelain -- "$abs")" ]] || { echo "$file is already committed"; return 0; }
+  scope=$(basename "$(dirname "$abs")")
+  title=$(sed -n '1s/^# [^:]*: *//p' "$abs")
+  [[ -n "$title" ]] || title=$(basename "$abs" .md)
+  git add -- "$abs" && git commit --quiet -m "docs($scope): $title" -- "$abs" || die "could not commit $file"
+  cmd_decision --title "source committed" --decision "committed $file as $(git rev-parse --short HEAD)" \
+    --why "the write-up was not committed; the branch carries its own source"
+  echo "committed $file"
+}
+
 command -v jq >/dev/null || die "jq is required"
 
 sub="$1"
@@ -705,7 +789,10 @@ case "$sub" in
   reply) require_active; cmd_reply "$@" ;;
   resolve) cmd_resolve "$@" ;;
   wait-review) cmd_wait_review "$@" ;;
+  wait-merge) cmd_wait_merge "$@" ;;
+  after-merge) cmd_after_merge ;;
+  source-commit) cmd_source_commit "$@" ;;
   diagnose|propose) guarded_session "$sub" "$@" ;;
   fleet) cmd_fleet "$@" ;;
-  *) sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

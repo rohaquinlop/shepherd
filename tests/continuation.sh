@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# After a merge-ready PR: wait-merge, after-merge, source-commit of a write-up,
+# and empty repositories, on throwaway repos with a local bare origin and a
+# stub `gh` that prints the PR state from a file.
+# usage: bash tests/continuation.sh [shepherd checkout]   (default: this checkout)
+set -u
+REPO="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"; CLI="$REPO/scripts/shepherd.sh"; HOOKS="$REPO/hooks"
+T=$(cd "$(mktemp -d)" && pwd -P); pass=0; fail=0
+ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1"; fail=$((fail+1)); fi; }
+commit() { git -C "$1" -c user.name=t -c user.email=t@t commit -q "${@:2}"; }
+sh() { (cd "$1" && shift && bash "$CLI" "$@"); }
+pr_state() { printf '%s\n' "$1" >"$T/pr-state"; }
+
+mkdir "$T/bin"
+printf '#!/bin/sh\ncat "%s/pr-state"\n' "$T" >"$T/bin/gh"; chmod +x "$T/bin/gh"
+export PATH="$T/bin:$PATH"
+
+git init -q --bare "$T/origin.git"
+git init -q -b main "$T/r"; commit "$T/r" --allow-empty -m init
+git -C "$T/r" remote add origin "$T/origin.git"; git -C "$T/r" push -q -u origin main
+git -C "$T/r" switch -q -c feat/x
+sh "$T/r" init >/dev/null 2>&1
+echo a >"$T/r/a.txt"; git -C "$T/r" add a.txt; commit "$T/r" -m a
+
+# 1. wait-merge exit codes
+ok "wait-merge needs a PR" '! sh "$T/r" wait-merge --timeout 0 >/dev/null 2>&1'
+sh "$T/r" set pr:=7
+pr_state MERGED; ok "wait-merge: merged exits 0" 'sh "$T/r" wait-merge --timeout 0 | grep -q "PR #7 merged"'
+pr_state CLOSED; sh "$T/r" wait-merge --timeout 0 >/dev/null; ok "wait-merge: closed exits 4" '[[ $? -eq 4 ]]'
+pr_state OPEN; sh "$T/r" wait-merge --timeout 0 >/dev/null; ok "wait-merge: open past timeout exits 3" '[[ $? -eq 3 ]]'
+
+# 2. waiting_merge lets the turn end; an active phase does not
+stop() { jq -n --arg d "$T/r" '{cwd:$d}' | bash "$HOOKS/stop.sh"; }
+sh "$T/r" set phase=waiting_merge; ok "stop hook passes waiting_merge" '[[ -z "$(stop)" ]]'
+sh "$T/r" set phase=implement; ok "stop hook blocks implement" 'stop | grep -q block'
+sh "$T/r" set phase=waiting_merge
+
+# 3. after-merge
+pr_state OPEN; ok "after-merge refuses an unmerged PR" '! sh "$T/r" after-merge >/dev/null 2>&1 && [[ "$(git -C "$T/r" branch --show-current)" == feat/x ]]'
+git clone -q -b main "$T/origin.git" "$T/other"
+git -C "$T/other" fetch -q "$T/r" feat/x && git -C "$T/other" merge -q --ff-only FETCH_HEAD
+commit "$T/other" --allow-empty -m "merge commit"; git -C "$T/other" push -q origin main
+pr_state MERGED
+echo b >"$T/r/a.txt"
+ok "after-merge refuses uncommitted changes" '! sh "$T/r" after-merge >/dev/null 2>&1 && [[ "$(git -C "$T/r" branch --show-current)" == feat/x ]]'
+git -C "$T/r" checkout -q a.txt
+state="$T/r/.git/shepherd/feat__x"
+ok "origin main moved past the branch" '[[ "$(git -C "$T/origin.git" rev-parse main)" != "$(git -C "$T/r" rev-parse main)" ]]'
+ok "after-merge switches to the target at the remote tip" \
+  'sh "$T/r" after-merge | grep -q "on main" && [[ "$(git -C "$T/r" branch --show-current)" == main && "$(git -C "$T/r" rev-parse HEAD)" == "$(git -C "$T/origin.git" rev-parse main)" ]]'
+ok "after-merge records the merge and sets done" 'grep -q "PR #7 merged" "$state/decisions.md" && [[ "$(jq -r .phase "$state/state.json")" == done ]]'
+
+W="$T/wt"; git -C "$T/r" worktree add -q -b feat/y "$W" main
+sh "$W" init >/dev/null 2>&1; sh "$W" set pr:=8
+ok "after-merge stays put when the target is checked out elsewhere" \
+  'sh "$W" after-merge | grep -q "checked out in $T/r" && [[ "$(git -C "$W" branch --show-current)" == feat/y ]]'
+git -C "$T/r" switch -q -c parked
+mkdir -p "$T/r/.git/shepherd/_fleet"
+jq -n --arg w "$W" '{slug:"s", target:"main", slices:{"1":{worktree:$w, base:"main"}}}' >"$T/r/.git/shepherd/_fleet/s.json"
+ok "after-merge stays put in a fleet slice" \
+  'sh "$W" after-merge | grep -q "fleet slice" && [[ "$(git -C "$W" branch --show-current)" == feat/y ]]'
+rm "$T/r/.git/shepherd/_fleet/s.json"; git -C "$T/r" switch -q main
+
+# 4. source-commit
+git -C "$T/r" switch -q -c feat/z; sh "$T/r" init >/dev/null 2>&1
+mkdir -p "$T/r/docs/proposals"; P="$T/r/docs/proposals/2026-01-01-idea.md"
+printf '# Proposal: Add the idea\n\nbody\n' >"$P"
+echo staged >"$T/r/s.txt"; git -C "$T/r" add s.txt
+git -C "$T/r" config user.name t; git -C "$T/r" config user.email t@t
+ok "source-commit commits an untracked write-up" 'sh "$T/r" source-commit docs/proposals/2026-01-01-idea.md | grep -q committed'
+ok "commit subject is docs(proposals): <title>" '[[ "$(git -C "$T/r" log -1 --format=%s)" == "docs(proposals): Add the idea" ]]'
+ok "commit holds only the write-up" '[[ "$(git -C "$T/r" show --name-only --format= HEAD)" == docs/proposals/2026-01-01-idea.md ]] && git -C "$T/r" diff --cached --name-only | grep -qx s.txt'
+ok "source-commit records a decision" 'grep -q "source committed" "$T/r/.git/shepherd/feat__z/decisions.md"'
+ok "source-commit leaves a committed write-up alone" 'sh "$T/r" source-commit "$P" | grep -q "already committed" && [[ "$(git -C "$T/r" log -1 --format=%s)" == "docs(proposals): Add the idea" ]]'
+echo more >>"$P"
+ok "source-commit commits a modified write-up" 'sh "$T/r" source-commit "$P#slice-1" | grep -q committed && [[ -z "$(git -C "$T/r" status --porcelain -- "$P")" ]]'
+printf 'docs/ignored.md\n' >>"$T/r/.git/info/exclude"; printf '# Proposal: Hidden\n' >"$T/r/docs/ignored.md"
+ok "source-commit reports an ignored write-up" 'sh "$T/r" source-commit "$T/r/docs/ignored.md" | grep -q "ignored by git"'
+printf '# Proposal: Outside\n' >"$T/outside.md"; head=$(git -C "$T/r" rev-parse HEAD)
+ok "source-commit skips a file outside the worktree" 'sh "$T/r" source-commit "$T/outside.md" | grep -q "outside this worktree" && [[ "$(git -C "$T/r" rev-parse HEAD)" == "$head" ]]'
+
+# 5. empty repository
+git init -q --bare "$T/empty.git"; git clone -q "$T/empty.git" "$T/e" 2>/dev/null
+git -C "$T/e" config user.name t; git -C "$T/e" config user.email t@t
+boot='git symbolic-ref HEAD refs/heads/main && git commit --allow-empty -m "chore: initial commit" && git push -u origin main'
+ok "branch-name in an empty repo names the bootstrap command" \
+  '! sh "$T/e" branch-name --apply --summary x 2>"$T/err" >/dev/null && grep -q "no commits yet" "$T/err" && grep -qF "$boot" "$T/err"'
+ok "init in an empty repo names the bootstrap command" \
+  '! sh "$T/e" init 2>"$T/err" >/dev/null && grep -qF "$boot" "$T/err" && ! grep -q "not inside a git repository" "$T/err"'
+ok "propose start in an empty repo prints the bootstrap note" 'sh "$T/e" propose start --slug idea | grep -qF "note: this repository has no commits yet"'
+sh "$T/e" propose end >/dev/null
+ok "the bootstrap command makes branch-name work" \
+  '(cd "$T/e" && eval "$boot") >/dev/null 2>&1 && git -C "$T/empty.git" rev-parse -q --verify main >/dev/null && [[ "$(sh "$T/e" branch-name --apply --summary x)" == feat/x ]]'
+
+# 6. docs
+ok "README documents after_done" 'grep -q "^| \`after_done\` |" "$REPO/README.md"'
+ok "skill waits for a merge only when after_done is wait_merge" 'grep -q "^4\. If \`after_done\` in \`.claude/shepherd.json\` is \`wait_merge\`" "$REPO/skills/run/SKILL.md"'
+ok "skill runs wait-merge in the background" 'grep -q "wait-merge\` \*\*as a background command\*\*" "$REPO/skills/run/SKILL.md"'
+
+echo "pass=$pass fail=$fail"; git -C "$T/r" worktree remove --force "$W"; rm -rf "$T"
+(( fail == 0 ))

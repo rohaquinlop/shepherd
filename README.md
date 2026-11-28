@@ -99,6 +99,7 @@ It stops only for:
 - A Jira story it cannot fetch (no Jira MCP or CLI): it asks you to paste it.
 - A claim it cannot reproduce here (credentials, VPN, a cluster).
 - Findings left after the verify call on the last round's fixes: start a new round, or accept the tree as is.
+- An empty repository (no commits, no default branch): it asks once to run the bootstrap command it prints (an empty initial commit on the target branch and a push).
 - The PR is merge-ready. It never merges.
 
 ## Install
@@ -174,6 +175,7 @@ A Jira-based work repo:
 | `bundle_context_lines` | Line cap for the full branch diff a follow-up bundle adds as context (omitted when the new diff covers the branch) | `400` |
 | `branch_pattern` | Branch name; `{type}`, `{ref}`, `{KEY}`, `{number}`, `{slug}`. Also renames a fresh branch a harness created for a new worktree (no commits, no upstream) | `{type}/{ref}-{slug}` |
 | `pr_title` | PR title; `{KEY}`, `{summary}` | the repo's convention |
+| `after_done` | What happens once the PR is merge-ready. `stop`: hand it back. `wait_merge`: wait in the background until the PR is merged or closed; once merged, switch to the target branch, fast-forward it, and report the next proposal slice whose dependencies are done. shepherd still never merges; ignored in a fleet slice, where the lead continues | `stop` |
 
 `{ref}` is the issue number or the lowercased Jira key, `{KEY}` the uppercased key, `{number}` the part after the last `-`, `{slug}` a short lowercase form of the summary.
 
