@@ -54,6 +54,12 @@ W="$T/wt"; git -C "$T/r" worktree add -q -b feat/y "$W" main
 sh "$W" init >/dev/null 2>&1; sh "$W" set pr:=8
 ok "after-merge stays put when the target is checked out elsewhere" \
   'sh "$W" after-merge | grep -q "checked out in $T/r" && [[ "$(git -C "$W" branch --show-current)" == feat/y ]]'
+git -C "$T/r" switch -q -c parked
+mkdir -p "$T/r/.git/shepherd/_fleet"
+jq -n --arg w "$W" '{slug:"s", target:"main", slices:{"1":{worktree:$w, base:"main"}}}' >"$T/r/.git/shepherd/_fleet/s.json"
+ok "after-merge stays put in a fleet slice" \
+  'sh "$W" after-merge | grep -q "fleet slice" && [[ "$(git -C "$W" branch --show-current)" == feat/y ]]'
+rm "$T/r/.git/shepherd/_fleet/s.json"; git -C "$T/r" switch -q main
 
 # 4. source-commit
 git -C "$T/r" switch -q -c feat/z; sh "$T/r" init >/dev/null 2>&1
@@ -68,6 +74,8 @@ ok "source-commit records a decision" 'grep -q "source committed" "$T/r/.git/she
 ok "source-commit leaves a committed write-up alone" 'sh "$T/r" source-commit "$P" | grep -q "already committed" && [[ "$(git -C "$T/r" log -1 --format=%s)" == "docs(proposals): Add the idea" ]]'
 echo more >>"$P"
 ok "source-commit commits a modified write-up" 'sh "$T/r" source-commit "$P#slice-1" | grep -q committed && [[ -z "$(git -C "$T/r" status --porcelain -- "$P")" ]]'
+printf 'docs/ignored.md\n' >>"$T/r/.git/info/exclude"; printf '# Proposal: Hidden\n' >"$T/r/docs/ignored.md"
+ok "source-commit reports an ignored write-up" 'sh "$T/r" source-commit "$T/r/docs/ignored.md" | grep -q "ignored by git"'
 printf '# Proposal: Outside\n' >"$T/outside.md"; head=$(git -C "$T/r" rev-parse HEAD)
 ok "source-commit skips a file outside the worktree" 'sh "$T/r" source-commit "$T/outside.md" | grep -q "outside this worktree" && [[ "$(git -C "$T/r" rev-parse HEAD)" == "$head" ]]'
 
@@ -86,6 +94,7 @@ ok "the bootstrap command makes branch-name work" \
 
 # 6. docs
 ok "README documents after_done" 'grep -q "^| \`after_done\` |" "$REPO/README.md"'
+ok "skill waits for a merge only when after_done is wait_merge" 'grep -q "^4\. If \`after_done\` in \`.claude/shepherd.json\` is \`wait_merge\`" "$REPO/skills/run/SKILL.md"'
 ok "skill runs wait-merge in the background" 'grep -q "wait-merge\` \*\*as a background command\*\*" "$REPO/skills/run/SKILL.md"'
 
 echo "pass=$pass fail=$fail"; git -C "$T/r" worktree remove --force "$W"; rm -rf "$T"

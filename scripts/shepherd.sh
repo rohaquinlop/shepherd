@@ -732,6 +732,7 @@ cmd_after_merge() {
   target=$(shepherd_get target_branch)
   branch=$(shepherd_branch)
   other=$(git worktree list --porcelain | awk -v ref="branch refs/heads/$target" '/^worktree /{wt=substr($0,10)} $0==ref{print wt}')
+  [[ -z "$other" ]] && fleet_find 'any(.slices[]; .worktree == $r)' >/dev/null && other="a fleet slice (the lead continues)"
   if [[ -n "$other" ]]; then
     cmd_decision --title "PR #$pr merged" --decision "stayed on $branch" --why "$target is checked out in $other"
     shepherd_set phase=done
@@ -742,7 +743,7 @@ cmd_after_merge() {
   git fetch --quiet origin "$target:$target" || die "could not fast-forward $target to origin/$target"
   cmd_decision --title "PR #$pr merged" --decision "switched to $target at $(git rev-parse --short "$target")" --why "gh pr view: MERGED"
   shepherd_set phase=done
-  git switch --quiet "$target" || die "could not switch to $target"
+  git switch --quiet "$target" || { shepherd_set phase=waiting_merge; die "could not switch to $target"; }
   echo "PR #$pr merged; on $target at $(git rev-parse --short HEAD)"
 }
 
@@ -754,6 +755,8 @@ cmd_source_commit() {
   [[ -f "$file" ]] || die "source-commit FILE: no file $file"
   abs=$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")
   [[ "$abs" == "$(cd "$(shepherd_root)" && pwd -P)/"* ]] || { echo "$file is outside this worktree; not committed"; return 0; }
+  git check-ignore -q -- "$abs" && ! git ls-files --error-unmatch -- "$abs" >/dev/null 2>&1 \
+    && { echo "$file is ignored by git; not committed"; return 0; }
   [[ -n "$(git status --porcelain -- "$abs")" ]] || { echo "$file is already committed"; return 0; }
   scope=$(basename "$(dirname "$abs")")
   title=$(sed -n '1s/^# [^:]*: *//p' "$abs")
