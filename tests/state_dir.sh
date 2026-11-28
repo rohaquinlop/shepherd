@@ -17,6 +17,8 @@ ok "no exclude entry" '! grep -qs shepherd "$T/a/.git/info/exclude"'
 git init -q --bare "$T/a-origin.git"; git -C "$T/a" remote add origin "$T/a-origin.git"; git -C "$T/a" push -q origin main
 sh "$T/a" policy-base add >/dev/null; sh "$T/a" policy-base add >/dev/null; sh "$T/a" policy-base remove
 ok "policy-base add twice then remove leaves no worktree" '[[ $(git -C "$T/a" worktree list | wc -l) -eq 1 ]]'
+help=$(bash "$CLI" help); rc=$?
+ok "help lists every header line" '[[ $rc -eq 2 && "$(tail -1 <<<"$help")" == "  fleet self "* && "$(head -1 <<<"$help")" == "shepherd CLI."* ]]'
 
 # 2. diagnose + guard (main worktree)
 out=$(sh "$T/a" diagnose start --slug probe)
