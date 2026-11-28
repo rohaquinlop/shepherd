@@ -42,6 +42,10 @@ for c in "${shapes[@]}"; do
 done
 ok "origin has no feat/x" '! git -C "$T/origin.git" rev-parse -q --verify refs/heads/feat/x >/dev/null'
 ok "main worktree keeps its hooksPath" '[[ "$(git -C "$T/r" config core.hooksPath)" == .husky ]]'
+ok "hook denies clear && push and says to clear in a separate call" \
+  'probe "bash /p/scripts/shepherd.sh clear --reviewed && git push origin feat/x" | grep -q "separate Bash call"'
+ok "uncleared push without clear gets no separate-call hint" \
+  'probe "git push origin feat/x" | grep -q "deny" && ! probe "git push origin feat/x" | grep -q "separate Bash call"'
 
 # 2. cleared tree: force, --no-verify, and hooksPath overrides still denied
 clear_head

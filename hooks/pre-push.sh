@@ -17,7 +17,9 @@
 #     (hooks/git-pre-push.sh).
 #     It needs no `git` word, so `$g push` and `$(command -v git) push` count
 #   - deny `git push` unless the worktree is clean and HEAD's tree is the tree
-#     the review gate cleared (see `shepherd clear`)
+#     the review gate cleared (see `shepherd clear`). The tree is read before
+#     the call runs, so a `shepherd clear` in the same call does not count; the
+#     reason then says to run it in a separate call.
 # Every other command, and every branch without state, passes through. A call
 # whose text names none of push, merge, config, shepherd, or _githooks, and has
 # no `{...}` (a brace word can spell them), run outside the shepherd dir, exits
@@ -179,7 +181,7 @@ is_state_path "$PWD" && in_state=1 || in_state=0
 shopt -u nocasematch
 shepherd_is_active || exit 0
 shepherd_split_command "$cmd"
-push=0 merge=0 bypass=0 push_word=0 reason=""
+push=0 merge=0 bypass=0 push_word=0 clear=0 reason=""
 shopt -s nocasematch
 for seg in ${SHEPHERD_SEGMENTS[@]+"${SHEPHERD_SEGMENTS[@]}"}; do
   IFS="$SHEPHERD_SEP" read -ra argv <<<"$seg"
@@ -189,6 +191,9 @@ for seg in ${SHEPHERD_SEGMENTS[@]+"${SHEPHERD_SEGMENTS[@]}"}; do
       [[ "$w" == --no-v* || "$w" == *hookspath* || "$w" == --git-dir* || "$w" == --work-tree* ]] && bypass=1
     done
   fi
+  for (( k = 0; k + 1 < ${#argv[@]}; k++ )); do
+    [[ "${argv[k]##*/}" == shepherd || "${argv[k]##*/}" == shepherd.sh ]] && [[ "${argv[k+1]}" == clear ]] && clear=1
+  done
   case "${argv[0]##*/}" in
     cd | pushd)
       is_state_path "${argv[1]:-}" && in_state=1 ;;
@@ -227,7 +232,9 @@ fi
 head_tree=$(git rev-parse 'HEAD^{tree}')
 cleared_tree=$(shepherd_get cleared_tree)
 if [[ "$head_tree" != "$cleared_tree" ]]; then
-  deny "HEAD tree $head_tree is not cleared (cleared: ${cleared_tree:-none}). Run the review gate, or record an exempt delta with \`shepherd clear --exempt <class> --reason <why>\`, then push."
+  chained=""
+  (( clear )) && chained=" This call runs \`shepherd clear\` too, but the gate reads the tree before the call runs: run \`shepherd clear\` in a separate Bash call first, then push."
+  deny "HEAD tree $head_tree is not cleared (cleared: ${cleared_tree:-none}). Run the review gate, or record an exempt delta with \`shepherd clear --exempt <class> --reason <why>\`, then push.$chained"
 fi
 
 exit 0
