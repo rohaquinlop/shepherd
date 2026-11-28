@@ -27,6 +27,8 @@ bundle [--plan] [--verified TEXT] [--findings FILE]
 clear --reviewed | --remediated --reason TEXT | --exempt CLASS --reason TEXT
 threads | reply COMMENT_ID FILE | resolve THREAD_ID
 wait-review [--timeout SECONDS]
+wait-merge [--timeout SECONDS] | after-merge
+source-commit FILE
 ```
 
 ## The contract
@@ -39,6 +41,7 @@ Work stops only at one of these points. Each one sets a phase that lets the turn
 | CI is running (a background watch wakes you) | `waiting_ci` |
 | Waiting for a hosted reviewer (a background wait wakes you) | `waiting_review` |
 | A decision only the user can make (see *Interrupts*) | `waiting_user` |
+| The PR is merge-ready and `after_done` is `wait_merge` (a background wait wakes you) | `waiting_merge` |
 | The PR is merge-ready, or study shows there is nothing to implement | `done` |
 
 In any other phase the Stop hook sends you back to work. Do not ask the user for things you can
@@ -115,8 +118,16 @@ Before every phase change, run `$SHEPHERD set phase=<phase>`.
   - On a fresh branch (no commits ahead of the target, no upstream), such as one a harness made
     for a new worktree, it renames it.
   - On any other branch, it keeps it.
+  If it fails because the repository has no commits yet (an empty repository: no default branch,
+  so a PR has no base), interrupt once: ask the user for a yes to run the bootstrap command it
+  printed. On a yes, run it, then pick the branch again. The same applies when
+  `gh repo view --json isEmpty -q .isEmpty` prints `true`.
 - Init with the source: `$SHEPHERD init --issue N`, `--pr N`, or `--jira KEY`, plus `--url <link>`
   when there is one, and `--target <base>` for a fleet slice. Free text needs no flag.
+- For a diagnosis or proposal source, run `$SHEPHERD source-commit <path>` right after `init`. It
+  commits the write-up as the branch's first commit (`docs(proposals): <title>` or
+  `docs(diagnoses): <title>`) when it is untracked or modified, records a decision, and leaves it
+  alone when it is already committed or outside this worktree (a fleet slice).
 - For Jira and pasted sources, write the story to `source.md` in the state dir: title, description,
   acceptance criteria, and comments, verbatim. The review bundle reads it. GitHub issues are
   re-fetched live instead.
@@ -268,6 +279,18 @@ waiting on a person:
 2. Report in a few lines: the PR URL, what changed, checks run, reviews used (`N of M`), exemptions
    claimed, out-of-scope findings, and what the user must do (merge, or answer an open thread).
 3. If a notification tool is available, send one: "PR <url> is ready to merge."
+4. If `after_done` in `.claude/shepherd.json` is `wait_merge` and this is not a fleet slice
+   (`$SHEPHERD fleet self` fails; in a fleet the lead continues after each merge):
+   `$SHEPHERD set phase=waiting_merge`, run `$SHEPHERD wait-merge` **as a background command**,
+   and end the turn. Do not poll. When it exits:
+   - `0` (merged) → `$SHEPHERD after-merge`. It records the merge, sets `phase=done`, fetches,
+     switches to the target branch, and fast-forwards it (in a worktree whose target is checked out
+     elsewhere it stays on the branch). For a proposal source, read the proposal and report each
+     slice whose dependencies are now all done (as in stage 0) as `/shepherd:run <proposal>#slice-N`.
+   - `4` (closed without merge) → `$SHEPHERD set phase=done` and report it. Do nothing else.
+   - `3` (timed out) → `$SHEPHERD set phase=done` and report that the PR is still open.
+
+   Never merge the PR yourself, whatever `after_done` says.
 
 ## Interrupts
 
