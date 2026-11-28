@@ -185,6 +185,15 @@ ok "next succeeds after a failed start" 'sh "$C" fleet next | grep -q "dispatche
 : > "$FAKE/cfg.log"; jq 'del(.config_dir)' "$C/.git/shepherd/_fleet/one.json" > "$T/one.json" && mv "$T/one.json" "$C/.git/shepherd/_fleet/one.json"
 ok "a record without config_dir uses the current env" 'CLAUDE_CONFIG_DIR="$T/env" sh "$C" fleet status >/dev/null && [[ "$(sort -u "$FAKE/cfg.log")" == "$T/env" ]]'
 
+U="$T/u"; git init -q -b main "$U"; git -C "$U" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+: > "$FAKE/cfg.log"; echo '[]' > "$FAKE/agents.json"
+(unset CLAUDE_CONFIG_DIR; sh "$U" fleet start "$T/one.md" >/dev/null)
+urec="$U/.git/shepherd/_fleet/one.json"
+ok "start without CLAUDE_CONFIG_DIR records an empty config_dir" '[[ "$(jq -r ".config_dir | @json" "$urec")" == "\"\"" ]]'
+ok "an empty config_dir runs claude without the variable" '(unset CLAUDE_CONFIG_DIR; sh "$U" fleet status >/dev/null) && [[ "$(sort -u "$FAKE/cfg.log")" == unset ]]'
+ok "attach with an empty config_dir prints plain claude attach" '[[ "$(sh "$U" fleet attach 1)" == "claude attach $(jq -r ".slices[\"1\"].session" "$urec" | cut -c1-8)" ]]'
+ok "status with an empty config_dir prints default" '[[ "$(sh "$U" fleet status | head -1)" == "config_dir default" ]]'
+
 repo() { git init -q -b main "$1"; git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init; }
 picked() { jq -c '[.slices | to_entries[] | select(.value.session != null) | {k: .key, b: .value.base}]' "$1/.git/shepherd/_fleet/plan.json"; }
 slice_done() { (cd "$(jq -r '.slices["1"].worktree' "$1/.git/shepherd/_fleet/plan.json")" && bash "$CLI" init >/dev/null && bash "$CLI" set phase=done pr:=21); }

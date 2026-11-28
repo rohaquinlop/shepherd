@@ -335,7 +335,7 @@ fleet_start() {
   mkdir -p "$dir/worktrees"
   jq -n --arg slug "$slug" --arg proposal "$proposal" --arg target "$(shepherd_target_branch)" \
     --argjson max "$max" --arg now "$(shepherd_now)" --argjson slices "$slices" \
-    --arg config_dir "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
+    --arg config_dir "${CLAUDE_CONFIG_DIR:-}" \
     '{slug: $slug, proposal: $proposal, target: $target, max: $max, created: $now, config_dir: $config_dir, slices: $slices}' \
     >"$record.tmp" && mv "$record.tmp" "$record" || die "cannot write the fleet record"
   fleet_next "$record" "$mode"
@@ -348,7 +348,7 @@ fleet_status() {
     jq 'map(del(.rank))' <<<"$rows"
     return
   fi
-  dir=$(fleet_config_dir "$record"); echo "config_dir ${dir:-$HOME/.claude}"
+  dir=$(fleet_config_dir "$record"); echo "config_dir ${dir:-default}"
   jq -r '.[] | [("slice-" + (.slice | tostring)), .category, (.phase // "-"),
     (if .pr then "#" + (.pr | tostring) else "-" end), (.branch // "-"), (.question // "")] | @tsv' <<<"$rows"
 }
