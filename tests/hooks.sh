@@ -93,6 +93,11 @@ for c in 'grep -n hooksPath hooks/pre-push.sh' 'grep GIT_CONFIG .husky/pre-push'
   ok "hook allows: $c" '! denied "$c"'
 done
 ok "push then rm -f is not a force push" '! denied "git push origin feat/x && rm -f x"'
+for c in 'git -C . push --force origin feat/x' 'cd . && git push -uf origin feat/x' 'git -C . push origin +feat/x' \
+  'git -C . push --force-with-lease origin feat/x' 'git -C . push origin :feat/x' 'cd . && git push -d origin feat/x'; do
+  ok "hook denies a force or delete push that may run elsewhere: $c" 'denied "$c"'
+done
+ok "hook allows a cleared push that may run elsewhere" '! denied "git -C . push -u origin feat/x"'
 ok "cleared push passes" 'pushes "git push -u origin feat/x"'
 ok "git gate chains to the repo pre-push" 'grep -q "^pre-push origin" "$T/repo-hook.log"'
 commit "$W" --amend --allow-empty -m b; clear_head

@@ -16,9 +16,9 @@
 # The git gate rejects uncleared trees, force pushes, and deletes of branches
 # with state. Only when the worktree's core.hooksPath is not the gate dir (the
 # gate is not installed), or the call has a `cd`, `pushd`, or `-C` (the push
-# may run where no gate is), does this hook check the tree: it then denies a
-# call with a `push` word unless the worktree is clean and HEAD's tree is the
-# cleared tree.
+# may run where no gate is), does this hook check the push: it then denies a
+# `git push` that forces or deletes, and a call with a `push` word unless the
+# worktree is clean and HEAD's tree is the cleared tree.
 # Every other command, and every branch without state, passes through. A call
 # whose text names none of push, merge, config, shepherd, or _githooks, run
 # outside the shepherd dir, exits before any git command.
@@ -52,6 +52,8 @@ deny() {
 
 MERGE_REASON="never merge a shepherd PR. Set phase=done and hand the PR back to the user."
 GATE_REASON="never change or remove the git pre-push gate or shepherd state (core.hooksPath, extensions.worktreeConfig, shepherd/ in the git dir) on a shepherd branch. Ask the user to do it."
+FORCE_REASON="never force-push a shepherd branch. Push follow-up commits so earlier reviews stay valid."
+DELETE_REASON="never delete a shepherd branch on the remote. It holds the PR head reviewers read."
 VERIFY_REASON="never skip the git pre-push gate (--no-verify, core.hooksPath, GIT_CONFIG*, GIT_DIR, --git-dir, --work-tree). Clear the tree with the review gate, then push."
 
 # Merge words anywhere in the command, not only after a `gh` word, so
@@ -70,6 +72,27 @@ is_merge() {
     [[ "${a%%\?*}" =~ (^|/)pulls/[^/]+/merge/?$ ]] && merge_path=1
   done
   (( merge_path && SHEPHERD_GH_WRITE ))
+}
+
+# A force push or a remote delete in `git push` words: the reason, else nothing.
+rewrite_reason() {
+  local a flags
+  shepherd_git_parse "$@" && [[ "$SHEPHERD_GIT_SUB" == push ]] || return 0
+  for a in ${SHEPHERD_GIT_ARGS[@]+"${SHEPHERD_GIT_ARGS[@]}"}; do
+    case "$a" in
+      --*)
+        a=${a%%=*}
+        if (( ${#a} >= 5 )) && [[ "--force-with-lease" == "$a"* || "--force" == "$a"* ]]; then echo "$FORCE_REASON"; return; fi
+        if (( ${#a} >= 4 )) && [[ "--delete" == "$a"* ]]; then echo "$DELETE_REASON"; return; fi ;;
+      -?*)
+        flags=${a#-}
+        flags=${flags%%o*}
+        [[ "$flags" == *f* ]] && { echo "$FORCE_REASON"; return; }
+        [[ "$flags" == *d* ]] && { echo "$DELETE_REASON"; return; } ;;
+      +*) echo "$FORCE_REASON"; return ;;
+      :*) echo "$DELETE_REASON"; return ;;
+    esac
+  done
 }
 
 # A write to core.hooksPath or extensions.worktreeConfig, or a removal or
@@ -184,6 +207,11 @@ shopt -u nocasematch
 (( bypass )) && deny "$VERIFY_REASON"
 
 (( moved )) || [[ "$(git config core.hooksPath 2>/dev/null)" != "$(shepherd_githooks_dir)" ]] || exit 0
+for seg in ${SHEPHERD_SEGMENTS[@]+"${SHEPHERD_SEGMENTS[@]}"}; do
+  IFS=$SHEPHERD_SEP read -ra argv <<<"$seg"
+  reason=$(rewrite_reason "${argv[@]}")
+  [[ -n "$reason" ]] && deny "$reason"
+done
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   deny "the worktree has uncommitted changes. Commit the exact state you reviewed, then push."
 fi
