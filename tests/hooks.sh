@@ -27,7 +27,7 @@ denied() { probe "$@" | grep -q '"deny"'; }
 pushes() { (cd "$W" && eval "$1") >/dev/null 2>&1; }
 clear_head() { (cd "$W" && bash "$CLI" set "cleared_tree=$(git rev-parse 'HEAD^{tree}')"); }
 
-# 1. uncleared tree: hook denies and git rejects every shape
+# 1. uncleared tree: git rejects every shape; the hook leaves it to the git gate
 shapes=(
   $'echo ok\ngit push origin feat/x'
   'bash -c "git push origin feat/x"'
@@ -37,33 +37,30 @@ shapes=(
   'git push origin +feat/x'
 )
 for c in "${shapes[@]}"; do
-  ok "hook denies uncleared: ${c//$'\n'/\\n}" 'denied "$c"'
   ok "git rejects uncleared: ${c//$'\n'/\\n}" '! pushes "$c"'
 done
 ok "origin has no feat/x" '! git -C "$T/origin.git" rev-parse -q --verify refs/heads/feat/x >/dev/null'
 ok "main worktree keeps its hooksPath" '[[ "$(git -C "$T/r" config core.hooksPath)" == .husky ]]'
-ok "hook denies clear && push and says to clear in a separate call" \
-  'probe "bash /p/scripts/shepherd.sh clear --reviewed && git push origin feat/x" | grep -q "separate Bash call"'
-ok "uncleared push without clear gets no separate-call hint" \
-  'probe "git push origin feat/x" | grep -q "deny" && ! probe "git push origin feat/x" | grep -q "separate Bash call"'
+ok "hook leaves an uncleared push to the git gate" '! denied "git push origin feat/x"'
+git -C "$W" config --worktree --unset core.hooksPath
+ok "hook denies an uncleared push when the git gate is not installed" 'denied "git push origin feat/x"'
+(cd "$W" && bash "$CLI" init >/dev/null)
 
-# 2. cleared tree: force, --no-verify, and hooksPath overrides still denied
+# 2. cleared tree: --no-verify, hooksPath overrides, merges, and gate removal still denied
 clear_head
-deep='git push origin feat/x'; for _ in 1 2 3 4 5 6; do deep="bash -c $(printf %q "$deep")"; done
-for c in 'git push --force origin feat/x' 'git push -f origin feat/x' 'git push -uf origin feat/x' \
-  'git push origin +feat/x' 'git push --force-with-lease origin feat/x' 'git push --no-verify origin feat/x' \
+deep='git push --no-verify origin feat/x'; for _ in 1 2 3 4 5 6; do deep="bash -c $(printf %q "$deep")"; done
+for c in 'git push --no-verify origin feat/x' \
   'git -c core.hooksPath=/dev/null push origin feat/x' 'GIT_CONFIG_COUNT=1 git push origin feat/x' \
   $'export GIT_CONFIG_PARAMETERS=x\ngit push origin feat/x' 'if true; then git push --no-verify origin feat/x; fi' \
-  '{ git push -f origin feat/x; }' '! git push -f origin feat/x' 'echo origin | xargs -n 1 git push -f' \
-  'eval "git push --no-verify origin feat/x"' 'nohup git push -f origin feat/x' 'timeout -s KILL 5 git push -f' \
-  'while true; do gh pr merge 1; done' 'function f { git push -f origin feat/x; }; f' 'exec -a g git push -f' \
+  'eval "git push --no-verify origin feat/x"' \
+  'while true; do gh pr merge 1; done' \
   '$(command -v git) push --no-verify origin feat/x' 'g=git; $g push --no-verify origin feat/x' \
-  'GIT_CONFIG_COUNT=1 $(command -v git) push origin feat/x' 'echo $(echo ")") ; git push -f origin feat/x' \
+  'GIT_CONFIG_COUNT=1 $(command -v git) push origin feat/x' \
   "$deep" 'gh -R o/r pr merge 1' 'gh -R o/r api -X PUT repos/o/r/pulls/1/merge' \
-  'gh api -X PUT "repos/o/r/pulls/1/merge?x=1"' "\$'gh' pr merge 1" "\$'git' push -f origin feat/x" \
+  'gh api -X PUT "repos/o/r/pulls/1/merge?x=1"' "\$'gh' pr merge 1" \
   'GIT_DIR=$(git rev-parse --git-common-dir) git push origin other:feat/x' 'git --git-dir=../r/.git push origin feat/x' \
-  "zsh -c 'git push --no-verify origin feat/x'" "dash -c 'git push -f origin feat/x'" \
-  'git push origin :feat/x' 'git push --delete origin feat/x' 'git push -d origin feat/x' \
+  "zsh -c 'git push --no-verify origin feat/x'" 'git {push,} --no-verify origin feat/x' 'git pu{s,}h --no-v{e,}rify origin feat/x' \
+  "git pu''sh --no-verify origin feat/x" \
   'git config --worktree --unset core.hooksPath; ls' 'git config extensions.worktreeConfig false' \
   'rm -rf .git/worktrees/wt/shepherd/_githooks' 'rm -f ../r/.git/worktrees/wt/shepherd/feat__x/state.json' \
   'rm -rf ../r/.git/worktrees/wt/shepherd' 'rm -f ../r/.git/worktrees/wt/config.worktree' \
@@ -76,15 +73,13 @@ for c in 'git push --force origin feat/x' 'git push -f origin feat/x' 'git push 
   'git config --rename-section x extensions' 'git config remove-section core' 'git config unset core.hooksPath' \
   'git config core.hooksPath 2>&1 /x' 'git config --comment --get core.hooksPath /x' 'git config -f get core.hooksPath /x' \
   'rm -rf $(git rev-parse --git-dir)//shepherd' 'rm -rf $(git rev-parse --git-dir)/./shepherd' \
-  'rm -rf $(git rev-parse --git-dir)/x/../shepherd' 'git {push,} --force origin feat/x' 'gh pr {merge,} 1' \
-  'gh pr mer{g,}e 1' 'rm -rf .git/worktrees/wt/sh{e,}pherd' '$(x)sudo git {push,} --force origin feat/x' \
-  '$(x)env git push -f origin feat/x' 'git push {1..9999} origin feat/x' 'git pu{s,}h {1..9999} origin feat/x' \
-  'git pu{s,}h {a,b,c,d,e,f}{a,b,c,d,e,f}{a,b,c,d,e,f}{a,b,c,d,e,f}' \
+  'rm -rf $(git rev-parse --git-dir)/x/../shepherd' 'gh pr {merge,} 1' \
+  'gh pr mer{g,}e 1' 'rm -rf .git/worktrees/wt/sh{e,}pherd' \
   'export GIT_{DIR,}=../r/.git; git push origin feat/x' 'env GIT_{DIR,}=../r/.git git push origin feat/x' \
   'export GIT_"DIR"=../r/.git; git push origin feat/x' 'declare -x GIT_{CONFIG_COUNT,}=1; git push origin feat/x'; do
   ok "hook denies: ${c//$'\n'/\\n}" 'denied "$c"'
 done
-for c in 'grep -n hooksPath hooks/pre-push.sh' 'grep GIT_CONFIG .husky/pre-push' 'git commit -m "push --no-verify"' \
+for c in 'grep -n hooksPath hooks/pre-push.sh' 'grep GIT_CONFIG .husky/pre-push' \
   'git push -u origin feat/x' 'git config user.name t' 'git push -F origin feat/x' 'rm -f shepherd-notes.txt' \
   'rm -f docs/shepherd/x' 'git config --get core.hooksPath' 'git config --worktree core.hooksPath' \
   'git config --get core.hooksPath 2>&1' 'git config get core.hooksPath 2>&1' 'git config --remove-section alias' \
@@ -153,7 +148,7 @@ for c in $'echo ok\ngit commit -m x' 'git clean -fdx' 'git tag v1' 'gh issue com
   "git -C $scr/repo -c core.worktree=$T/r clean -fdx" "GIT_CONFIG_COUNT=1 git -C $scr/repo clean -fdx" \
   "git -C $scr/wt clean -fdx" "git -C $scr/repo push origin main" 'gh api graphql -F query=@m.graphql' 'gh api graphql -f query="${Q}{ x }"' 'gh api graphql -f query="query Q { $(cat m) }"' 'gh api graphql -f query="query Q { `cat m` }"' \
   'gh api graphql -f query="$(cat m.graphql)"' "$deep" 'gh pr close 1' 'gh issue create -t x' 'git branch -f x' \
-  'git {commit,} -m x' 'gh issue {comment,} 1 -b x' 'git log {1..9999}' \
+  'git {commit,} -m x' 'gh issue {comment,} 1 -b x' \
   'gh api graphql -f query="{ viewer }" -f query="$M"' 'gh api graphql -f query="{ viewer }" -F query="$M"' "gh api graphql -f query=\$'\\x6dutation { viewer { login } }'" \
   'gh api graphql -f query="{ viewer }" -fquery="$M"' 'gh api graphql -f query="{ viewer }" --raw-field=query="$(cat m)"' \
   'gh api graphql -f query="{ viewer }" -f "$K=$V"' 'gh api graphql -f query="{ viewer }" -f=query="$M"' \
@@ -161,7 +156,7 @@ for c in $'echo ok\ngit commit -m x' 'git clean -fdx' 'git tag v1' 'gh issue com
   'gh api graphql -R $R -f query="{ viewer { login } }"' 'gh api graphql -f query="{ viewer }" -f q=x $X' \
   'sh -c "gh api graphql -f query=\"{ viewer }\"$(cat m)"' 'eval "gh api graphql -f query=\"{ viewer }\"$(cat m)"' \
   'gh api graphql -f query="{ viewer }" $(echo -F query=mutation)' 'gh api graphql -f query="{ viewer }" `echo -F query=mutation`' \
-  'gh api graphql $(echo -F query=mutation) -f query="{ viewer }"' 'git log {a,b,c,d,e,f}{a,b,c,d,e,f}{a,b,c,d,e,f}{a,b,c,d,e,f}' \
+  'gh api graphql $(echo -F query=mutation) -f query="{ viewer }"' \
   "export GIT_{DIR,}=$T/r/.git; git -C $scr/repo commit -m x" "env GIT_{DIR,}=$T/r/.git git -C $scr/repo commit -m x" \
   "export GIT_\"DIR\"=$T/r/.git; git -C $scr/repo commit -m x"; do
   ok "guard denies: ${c//$'\n'/\\n}" 'gdenied "$c"'

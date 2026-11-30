@@ -221,8 +221,8 @@ Run before every push, unless the delta is exempt (see `exempt.md` in this skill
 When the user asks to re-run reviews, record their words with `$SHEPHERD decision`, run
 `$SHEPHERD review-round --user --reason "<their words>"`, then run the review gate.
 
-The PreToolUse hook blocks `git push` unless HEAD's tree is the cleared tree, so a change after the
-review needs a new review or an exemption.
+The git pre-push gate rejects a push unless the pushed tree is the cleared tree, so a change after
+the review needs a new review or an exemption.
 
 ## 4. Push
 
