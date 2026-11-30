@@ -3,7 +3,7 @@
 # git worktree. Sourced after lib/state.sh by scripts/shepherd.sh and the hooks.
 #
 # The record lives in the common git dir, so every worktree sees the same one:
-#   shepherd/_fleet/<slug>.json        config_dir; slices: title, depends, files, base, branch, worktree, session, dispatch
+#   shepherd/_fleet/<slug>.json        dispatch; slices: title, depends, files, base, branch, worktree, session, dispatch
 #   shepherd/_fleet/worktrees/<slug>-slice-N/   the slice's worktree
 #
 # A dependent slice is stacked: it starts once each dependency is merged or
@@ -73,36 +73,24 @@ fleet_parse() {
   ' "$1"
 }
 
-# The lead's shell may wrap `claude` in an alias or function that sets
-# CLAUDE_CONFIG_DIR; this script sees neither, so it passes the config dir
-# recorded at `fleet start`, and `claude agents|logs|stop` see the same sessions.
-fleet_config_dir() { jq -r --arg env "${CLAUDE_CONFIG_DIR:-}" '.config_dir // $env' "$1"; }
-
-fleet_claude() {
-  local dir
-  dir=$(fleet_config_dir "$1")
-  shift
-  if [[ -n "$dir" ]]; then CLAUDE_CONFIG_DIR="$dir" command claude "$@"; else command claude "$@"; fi
-}
-
-fleet_agents() { fleet_claude "$1" agents --json --all 2>/dev/null || die "\`claude agents --json\` failed"; }
+fleet_agents() { command claude agents --json --all 2>/dev/null || die "\`claude agents --json\` failed"; }
 
 fleet_live() {
   local agents
-  agents=$(fleet_claude "$1" agents --json 2>/dev/null) || die "\`claude agents --json\` failed"
-  jq -e --arg s "$2" 'any(.[]; .sessionId == $s)' >/dev/null <<<"$agents"
+  agents=$(command claude agents --json 2>/dev/null) || die "\`claude agents --json\` failed"
+  jq -e --arg s "$1" 'any(.[]; .sessionId == $s)' >/dev/null <<<"$agents"
 }
 
 fleet_halt() {
-  fleet_live "$1" "$2" || return 0
-  fleet_claude "$1" stop "${2:0:8}" >/dev/null 2>&1 || die "cannot stop session ${2:0:8}"
+  fleet_live "$1" || return 0
+  command claude stop "${1:0:8}" >/dev/null 2>&1 || die "cannot stop session ${1:0:8}"
 }
 
 # Live view of every slice as a JSON array, ranked.
 fleet_rows() {
   local record="$1" agents='[]' n wt state branch pr pr_state rows="[]"
   if jq -e 'any(.slices[]; .session != null and .dispatch != "external")' "$record" >/dev/null; then
-    agents=$(fleet_agents "$record") || exit 1
+    agents=$(fleet_agents) || exit 1
   fi
   for n in $(jq -r '.slices | keys[]' "$record" | sort -n); do
     wt=$(jq -r --arg n "$n" '.slices[$n].worktree // empty' "$record")
@@ -154,9 +142,9 @@ fleet_base() {
 # second $2. `claude --bg` picks the id itself and can exit 0 without starting a
 # job, so the job is looked up by its name until it shows up or time runs out.
 fleet_await_session() {
-  local record="$1" name="$2" since="$3" timeout="${SHEPHERD_FLEET_START_TIMEOUT:-30}" start=$SECONDS session
+  local name="$1" since="$2" timeout="${SHEPHERD_FLEET_START_TIMEOUT:-30}" start=$SECONDS session
   while :; do
-    session=$(fleet_claude "$record" agents --json --all 2>/dev/null | jq -r --arg name "$name" --argjson since "$since" '
+    session=$(command claude agents --json --all 2>/dev/null | jq -r --arg name "$name" --argjson since "$since" '
       [.[] | select(.name == $name and (.startedAt // 0) >= $since * 1000)] | sort_by(.startedAt) | last | .sessionId // empty' 2>/dev/null)
     [[ -n "$session" ]] && { printf '%s' "$session"; return 0; }
     (( SECONDS - start < timeout )) || return 1
@@ -165,9 +153,9 @@ fleet_await_session() {
 }
 
 fleet_bg() {
-  local record="$1" wt="$2" name="$3" prompt="$4" since
+  local wt="$1" name="$2" prompt="$3" since
   since=$(date +%s)
-  (cd "$wt" && fleet_claude "$record" --bg -n "$name" "$prompt" >/dev/null) && fleet_await_session "$record" "$name" "$since"
+  (cd "$wt" && command claude --bg -n "$name" "$prompt" >/dev/null) && fleet_await_session "$name" "$since"
 }
 
 fleet_dispatch() {
@@ -194,7 +182,7 @@ fleet_dispatch() {
     printf 'slice-%s\t%s\t%s\n' "$n" "$wt" "/shepherd:run $proposal#slice-$n"
     return
   fi
-  if ! session=$(fleet_bg "$record" "$wt" "$name" "/shepherd:run $proposal#slice-$n"); then
+  if ! session=$(fleet_bg "$wt" "$name" "/shepherd:run $proposal#slice-$n"); then
     fleet_write "$record" --arg n "$n" '.slices[$n] += {base: null, branch: null, worktree: null, session: null}' \
       || echo "shepherd: set .slices[\"$n\"].base, .branch, .worktree, and .session to null in $record, or slice-$n never starts" >&2
     git worktree remove --force "$wt"
@@ -204,24 +192,6 @@ fleet_dispatch() {
   fleet_write "$record" --arg n "$n" --arg session "$session" '.slices[$n].session = $session' \
     || die "slice-$n runs as session $session; set .slices[\"$n\"].session to it in $record"
   echo "dispatched slice-$n on $base ($wt)"
-}
-
-# For an external slice the app could not open: runs it as a CLI background
-# session in its worktree instead.
-fleet_launch() {
-  local record="$1" n="$2" slug proposal wt name session
-  slug=$(jq -r .slug "$record")
-  proposal=$(jq -r .proposal "$record")
-  name="shepherd-$slug-slice-$n"
-  [[ -n "$n" ]] || die "fleet launch <slice>"
-  jq -e --arg n "$n" --arg name "$name" '.slices[$n] | .dispatch == "external" and .session == $name' "$record" >/dev/null \
-    || die "slice-$n is not an unbound external slice"
-  wt=$(jq -r --arg n "$n" '.slices[$n].worktree' "$record")
-  session=$(fleet_bg "$record" "$wt" "$name" "/shepherd:run $proposal#slice-$n") \
-    || die "cannot start the session for slice-$n; if a job named $name shows up later, stop it"
-  fleet_write "$record" --arg n "$n" --arg session "$session" '.slices[$n].session = $session | del(.slices[$n].dispatch)' \
-    || die "slice-$n runs as session $session; set .slices[\"$n\"].session to it and delete .dispatch in $record"
-  echo "dispatched slice-$n ($wt)"
 }
 
 fleet_bind() {
@@ -248,14 +218,13 @@ fleet_logs() {
     lines="$4"
   fi
   session=$(fleet_cli_session "$record" "$n") || exit 1
-  fleet_claude "$record" logs "$session" | tail -n "$lines"
+  command claude logs "$session" | tail -n "$lines"
 }
 
 fleet_attach() {
-  local record="$1" n="$2" session dir
+  local record="$1" n="$2" session
   session=$(fleet_cli_session "$record" "$n") || exit 1
-  dir=$(fleet_config_dir "$record")
-  if [[ -n "$dir" ]]; then printf 'CLAUDE_CONFIG_DIR=%q claude attach %s\n' "$dir" "$session"; else echo "claude attach $session"; fi
+  echo "claude attach $session"
 }
 
 fleet_slices() {
@@ -283,17 +252,10 @@ fleet_sync() {
   fleet_write "$record" --argjson s "$slices" ".slices = ($merge)" || die "cannot write the fleet record"
 }
 
-fleet_mode() {
-  case "$1" in
-    "") echo bg ;;
-    --dispatch) [[ "$2" == external ]] || die "--dispatch takes \`external\`"; echo external ;;
-    *) die "unknown option $1" ;;
-  esac
-}
-
 fleet_next() {
-  local record="$1" mode="$2" max target rows n base active dispatched=0
+  local record="$1" mode max target rows n base active dispatched=0
   fleet_sync "$record"
+  mode=$(jq -r '.dispatch // "bg"' "$record")
   max=$(jq -r '.max // 3' "$record")
   target=$(jq -r .target "$record")
   git fetch -q origin 2>/dev/null
@@ -319,10 +281,10 @@ fleet_start() {
   while (( $# )); do
     case "$1" in
       --max) [[ -n "$2" ]] || die "--max takes a number"; max="$2"; shift 2 ;;
-      *) mode=$(fleet_mode "$1" "$2") || exit 1; shift 2 ;;
+      *) die "unknown option $1" ;;
     esac
   done
-  [[ -f "$proposal" ]] || die "fleet start <proposal> [--max N] [--dispatch external]"
+  [[ -f "$proposal" ]] || die "fleet start <proposal> [--max N]"
   proposal=$(cd "$(dirname "$proposal")" && pwd -P)/$(basename "$proposal")
   slug=$(basename "$proposal" .md)
   dir=$(fleet_dir)
@@ -332,23 +294,29 @@ fleet_start() {
   [[ "$slices" != "{}" ]] || die "no \`### slice-N:\` sections in $proposal"
   missing=$(fleet_missing "$slices")
   [[ -z "$missing" ]] || die "unknown dependency: $missing"
+  [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == claude-desktop ]] && mode=external
   mkdir -p "$dir/worktrees"
   jq -n --arg slug "$slug" --arg proposal "$proposal" --arg target "$(shepherd_target_branch)" \
     --argjson max "$max" --arg now "$(shepherd_now)" --argjson slices "$slices" \
-    --arg config_dir "${CLAUDE_CONFIG_DIR:-}" \
-    '{slug: $slug, proposal: $proposal, target: $target, max: $max, created: $now, config_dir: $config_dir, slices: $slices}' \
+    --arg mode "$mode" \
+    '{slug: $slug, proposal: $proposal, target: $target, max: $max, created: $now, dispatch: $mode, slices: $slices}' \
     >"$record.tmp" && mv "$record.tmp" "$record" || die "cannot write the fleet record"
-  fleet_next "$record" "$mode"
+  fleet_next "$record"
+}
+
+fleet_watch() {
+  if [[ "$(jq -r '.dispatch // "bg"' "$1")" == external ]]; then echo "watch slices: the desktop app sidebar"
+  else echo "watch slices: run \`claude agents\` in a terminal"; fi
 }
 
 fleet_status() {
-  local record="$1" json="$2" rows dir
+  local record="$1" json="$2" rows
   rows=$(fleet_rows "$record") || exit 1
   if [[ "$json" == "--json" ]]; then
     jq 'map(del(.rank))' <<<"$rows"
     return
   fi
-  dir=$(fleet_config_dir "$record"); echo "config_dir ${dir:-default}"
+  fleet_watch "$record"
   jq -r '.[] | [("slice-" + (.slice | tostring)), .category, (.phase // "-"),
     (if .pr then "#" + (.pr | tostring) else "-" end), (.branch // "-"), (.question // "")] | @tsv' <<<"$rows"
 }
@@ -406,8 +374,8 @@ fleet_answer() {
   fi
   # Resuming a live session copies it into the caller's cwd, so stop it first
   # and resume from its own worktree.
-  fleet_halt "$record" "$session"
-  (cd "$wt" && fleet_claude "$record" --bg --resume "$session" "$(cat "$file")" >/dev/null) || die "cannot resume slice-$n"
+  fleet_halt "$session"
+  (cd "$wt" && command claude --bg --resume "$session" "$(cat "$file")" >/dev/null) || die "cannot resume slice-$n"
   echo "answered slice-$n"
 }
 
@@ -416,8 +384,8 @@ fleet_stop() {
   jq -r '.slices | to_entries[] | select(.value.dispatch == "external" and .value.session != null)
     | "not stopped: slice-\(.key) runs as external session \(.value.session); stop it where it runs"' "$record"
   for session in $(jq -r '.slices[] | select(.dispatch != "external") | .session // empty' "$record"); do
-    fleet_live "$record" "$session" || continue
-    fleet_claude "$record" stop "${session:0:8}" >/dev/null 2>&1 || die "cannot stop session ${session:0:8}"
+    fleet_live "$session" || continue
+    command claude stop "${session:0:8}" >/dev/null 2>&1 || die "cannot stop session ${session:0:8}"
     echo "stopped ${session:0:8}"
   done
 }
@@ -455,18 +423,18 @@ fleet_self() {
 }
 
 cmd_fleet() {
-  local sub="$1" slug="" record mode
+  local sub="$1" slug="" record
   shift
   [[ "$sub" == start ]] && { fleet_start "$@"; return; }
   [[ "$sub" == self ]] && { fleet_self; return; }
   if [[ "$1" == "--fleet" ]]; then slug="$2"; shift 2; fi
   case "$sub" in
-    status|wait|next|answer|stop|lead|base|logs|attach|bind|launch) record=$(fleet_record "$slug") || exit 1 ;;
+    status|wait|next|answer|stop|lead|base|logs|attach|bind) record=$(fleet_record "$slug") || exit 1 ;;
   esac
   case "$sub" in
     status) fleet_status "$record" "$1" ;;
     wait) [[ "$1" == "--timeout" ]] && shift; fleet_wait "$record" "$1" ;;
-    next) mode=$(fleet_mode "$@") || exit 1; fleet_next "$record" "$mode" ;;
+    next) fleet_next "$record" ;;
     answer) fleet_answer "$record" "$@" ;;
     stop) fleet_stop "$record" ;;
     lead) fleet_lead "$record" "$1" ;;
@@ -474,7 +442,6 @@ cmd_fleet() {
     logs) fleet_logs "$record" "$@" ;;
     attach) fleet_attach "$record" "$1" ;;
     bind) fleet_bind "$record" "$@" ;;
-    launch) fleet_launch "$record" "$1" ;;
-    *) die "fleet start <proposal> [--max N] [--dispatch external] | status [--json] | wait [--timeout S] | next [--dispatch external] | answer N FILE | base N BRANCH | logs N [--tail N] | attach N | bind N REF | launch N | stop | lead PHASE (each takes --fleet SLUG after it) | self" ;;
+    *) die "fleet start <proposal> [--max N] | status [--json] | wait [--timeout S] | next | answer N FILE | base N BRANCH | logs N [--tail N] | attach N | bind N REF | stop | lead PHASE (each takes --fleet SLUG after it) | self" ;;
   esac
 }
