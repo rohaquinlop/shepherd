@@ -173,7 +173,7 @@ case "$tool" in
     shepherd_split_command "$cmd" --heredoc-data
     shepherd_names_git_env && git_env=1 || git_env=0
     for (( s = 0; s < ${#SHEPHERD_SEGMENTS[@]}; s++ )); do
-      read -ra argv <<<"${SHEPHERD_SEGMENTS[s]}"
+      IFS=$SHEPHERD_SEP read -ra argv <<<"${SHEPHERD_SEGMENTS[s]}"
       case "${argv[0]##*/}" in
         cd | pushd) dir=$(cd_target "${argv[@]:1}") ;;
         popd) dir="" ;;

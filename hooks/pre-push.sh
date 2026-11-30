@@ -13,10 +13,12 @@
 #     `--git-dir`, or `--work-tree` word, or a word that names GIT_CONFIG*,
 #     GIT_DIR, GIT_COMMON_DIR, or GIT_WORK_TREE: they can skip the git gate.
 #     It needs no `git` word, so `$g push` and `$(command -v git) push` count
-# The git gate rejects uncleared trees, force pushes, and deletes. Only when
-# the worktree's core.hooksPath is not the gate dir (the gate is not
-# installed) does this hook check the tree: it then denies a call with a
-# `push` word unless the worktree is clean and HEAD's tree is the cleared tree.
+# The git gate rejects uncleared trees, force pushes, and deletes of branches
+# with state. Only when the worktree's core.hooksPath is not the gate dir (the
+# gate is not installed), or the call has a `cd`, `pushd`, or `-C` (the push
+# may run where no gate is), does this hook check the tree: it then denies a
+# call with a `push` word unless the worktree is clean and HEAD's tree is the
+# cleared tree.
 # Every other command, and every branch without state, passes through. A call
 # whose text names none of push, merge, config, shepherd, or _githooks, run
 # outside the shepherd dir, exits before any git command.
@@ -151,17 +153,19 @@ text=${cmd//[\'\"\\\{\},]/}
 shopt -u nocasematch
 shepherd_is_active || exit 0
 shepherd_split_command "$cmd"
-push=0 merge=0 bypass=0 reason=""
+push=0 merge=0 bypass=0 moved=0 reason=""
 shopt -s nocasematch
 for w in ${SHEPHERD_WORDS[@]+"${SHEPHERD_WORDS[@]}"}; do
   [[ "$w" == push ]] && push=1
+  [[ "$w" == -C ]] && moved=1
   [[ "$w" == --no-v* || "$w" == *hookspath* || "$w" == --git-dir* || "$w" == --work-tree* ]] && bypass=1
 done
 shepherd_names_git_env && bypass=1
 for seg in ${SHEPHERD_SEGMENTS[@]+"${SHEPHERD_SEGMENTS[@]}"}; do
-  read -ra argv <<<"$seg"
+  IFS=$SHEPHERD_SEP read -ra argv <<<"$seg"
   case "${argv[0]##*/}" in
     cd | pushd)
+      moved=1
       is_state_path "${argv[1]:-}" && in_state=1 ;;
     rm | mv | ln | chmod | unlink | cp)
       (( in_state )) && reason=${reason:-$GATE_REASON}
@@ -179,7 +183,7 @@ shopt -u nocasematch
 (( push )) || exit 0
 (( bypass )) && deny "$VERIFY_REASON"
 
-[[ "$(git config core.hooksPath 2>/dev/null)" == "$(shepherd_githooks_dir)" ]] && exit 0
+(( moved )) || [[ "$(git config core.hooksPath 2>/dev/null)" != "$(shepherd_githooks_dir)" ]] || exit 0
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   deny "the worktree has uncommitted changes. Commit the exact state you reviewed, then push."
 fi

@@ -4,21 +4,25 @@
 # gate is the guarantee (README Limits).
 #
 # shepherd_split_command CMD [--heredoc-data] fills SHEPHERD_SEGMENTS with one
-# entry per simple command, words joined by spaces, and SHEPHERD_WORDS with
-# every word. Quotes, backslashes, braces, and commas are dropped, so `pu''sh`
-# and `pu{s,}h` read as `push`. The body of each `$(...)` or backticks is a
-# segment of its own, and a `$` stays in its place. A segment ends at a
-# newline, `;`, `&`, `|`, `(`, or `)`. Leading `command`, `env`, `sudo`,
-# `time`, `nohup`, `exec`, `eval`, `xargs`, shells, options, and `VAR=val` are
-# dropped, so the script of `bash -c` reads as its own command.
+# entry per simple command, its words joined by $SHEPHERD_SEP, and
+# SHEPHERD_WORDS with every word, a quoted word split at its spaces. Quotes,
+# backslashes, braces, and commas are dropped, so `pu''sh` and `pu{s,}h` read
+# as `push`; a quoted or backslash-escaped space stays inside its word. The
+# body of each `$(...)` or backticks is a segment of its own, and a `$` stays
+# in its place. A segment ends at a newline, or at `;`, `&`, `|`, `(`, or `)`
+# outside quotes. Leading `command`, `env`, `sudo`, `time`, `nohup`, `exec`,
+# `eval`, `xargs`, shells, options, and `VAR=val` are dropped. The script
+# after `-c`, or after `eval`, is split in turn, up to 4 levels deep.
 # With --heredoc-data, a heredoc body is skipped unless its line runs a shell.
 
+SHEPHERD_SEP=$'\x1f'
+_SHEPHERD_HIDDEN=$'\x1e\x1d\x1c\x1b\x1a\x19'
+
 shepherd_split_command() {
-  local t=${1//\\$'\n'/ } extra="" body="" skip="" line seg w d='$' data=0
+  local t=${1//\\$'\n'/ } extra="" body="" skip="" line d='$' data=0
   local sub='\$\(([^()]*)\)' tick='`([^`]*)`'
   local heredoc='<<-?[[:space:]]*['\''"]?([A-Za-z_][A-Za-z0-9_]*)'
   local shell='(^|[[:space:];&|(])(bash|sh|zsh|dash|ksh|eval|source|\.)([[:space:]]|$)'
-  local -a words
   [[ "${2:-}" == --heredoc-data ]] && data=1
   SHEPHERD_SEGMENTS=() SHEPHERD_WORDS=()
   while [[ "$t" =~ $sub || "$t" =~ $tick ]]; do
@@ -33,12 +37,68 @@ shepherd_split_command() {
     (( data )) && [[ ! "$line" =~ $shell && "$line" =~ $heredoc ]] && skip=${BASH_REMATCH[1]}
     body+=$line$'\n'
   done <<<"$t"
-  body+=$extra
+  _shepherd_split_body "$body$extra" 0
+  return 0
+}
+
+# Hide the separators in a quoted run of text: space and tab, ; & | ( ).
+_shepherd_hide() {
+  local s=$1 h=$_SHEPHERD_HIDDEN
+  s=${s//[[:space:]]/${h:0:1}}; s=${s//;/${h:1:1}}; s=${s//&/${h:2:1}}
+  s=${s//|/${h:3:1}}; s=${s//\(/${h:4:1}}; s=${s//\)/${h:5:1}}
+  _SHEPHERD_OUT=$s
+}
+
+# One line with its quoted and backslash-escaped separators hidden.
+_shepherd_protect() {
+  local s=$1 out="" q="" chunk c
+  while [[ -n "$s" ]]; do
+    case "$q" in
+      "") chunk=${s%%[\'\"\\]*} ;;
+      "'") chunk=${s%%\'*} ;;
+      *) chunk=${s%%[\"\\]*} ;;
+    esac
+    s=${s:${#chunk}}
+    [[ -n "$q" ]] && { _shepherd_hide "$chunk"; chunk=$_SHEPHERD_OUT; }
+    out+=$chunk
+    [[ -n "$s" ]] || break
+    c=${s:0:1}
+    if [[ "$c" == '\' ]]; then
+      _shepherd_hide "${s:1:1}"
+      out+=\\$_SHEPHERD_OUT
+      s=${s:2}
+    else
+      if [[ -z "$q" ]]; then q=$c; elif [[ "$c" == "$q" ]]; then q=""; fi
+      out+=$c
+      s=${s:1}
+    fi
+  done
+  _SHEPHERD_OUT=$out
+}
+
+_shepherd_split_body() {
+  local body="" line seg w k script=0 scripts="" h=$_SHEPHERD_HIDDEN
+  local -a words flat
+  while IFS= read -r line; do
+    _shepherd_protect "$line"
+    body+=$_SHEPHERD_OUT$'\n'
+  done <<<"$1"
   body=${body//[\'\"\\\{\},]/}
   body=${body//[;&|()]/$'\n'}
   while IFS= read -r seg; do
     read -ra words <<<"$seg"
-    SHEPHERD_WORDS+=(${words[@]+"${words[@]}"})
+    for (( k = 0; k < ${#words[@]}; k++ )); do
+      w=${words[k]}
+      [[ "$w" == eval ]] && script=1
+      [[ "$w" == *["$h"]* ]] || continue
+      w=$(tr "$h" ' ;&|()' <<<"$w")
+      words[k]=$w
+      { (( k )) && [[ "${words[k-1]}" == -c ]] || (( script )); } && scripts+=$w$'\n'
+    done
+    script=0
+    seg="${words[*]:-}"
+    read -ra flat <<<"${seg//[;&|()]/ }"
+    SHEPHERD_WORDS+=(${flat[@]+"${flat[@]}"})
     while (( ${#words[@]} )); do
       case "${words[0]}" in
         -* | [A-Za-z_]*=*) words=("${words[@]:1}"); continue ;;
@@ -48,8 +108,11 @@ shepherd_split_command() {
         *) break ;;
       esac
     done
-    (( ${#words[@]} )) && SHEPHERD_SEGMENTS+=("${words[*]}")
+    (( ${#words[@]} )) || continue
+    seg=$(IFS=$SHEPHERD_SEP; printf '%s' "${words[*]}")
+    SHEPHERD_SEGMENTS+=("$seg")
   done <<<"$body"
+  [[ -n "$scripts" ]] && (( $2 < 4 )) && _shepherd_split_body "$scripts" $(($2 + 1))
   return 0
 }
 

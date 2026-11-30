@@ -35,6 +35,8 @@ shapes=(
   '`git push origin feat/x`'
   'env FOO=1 git push origin feat/x'
   'git push origin +feat/x'
+  'git push origin HEAD:refs/heads/feat/x'
+  'git push origin $(git rev-parse HEAD):refs/heads/feat/x'
 )
 for c in "${shapes[@]}"; do
   ok "git rejects uncleared: ${c//$'\n'/\\n}" '! pushes "$c"'
@@ -42,6 +44,8 @@ done
 ok "origin has no feat/x" '! git -C "$T/origin.git" rev-parse -q --verify refs/heads/feat/x >/dev/null'
 ok "main worktree keeps its hooksPath" '[[ "$(git -C "$T/r" config core.hooksPath)" == .husky ]]'
 ok "hook leaves an uncleared push to the git gate" '! denied "git push origin feat/x"'
+ok "hook checks the tree when the push may run elsewhere" \
+  'denied "git -C ../r push origin feat/x" && denied "cd ../r && git push origin feat/x"'
 git -C "$W" config --worktree --unset core.hooksPath
 ok "hook denies an uncleared push when the git gate is not installed" 'denied "git push origin feat/x"'
 (cd "$W" && bash "$CLI" init >/dev/null)
@@ -76,6 +80,7 @@ for c in 'git push --no-verify origin feat/x' \
   'rm -rf $(git rev-parse --git-dir)/x/../shepherd' 'gh pr {merge,} 1' \
   'gh pr mer{g,}e 1' 'rm -rf .git/worktrees/wt/sh{e,}pherd' \
   'export GIT_{DIR,}=../r/.git; git push origin feat/x' 'env GIT_{DIR,}=../r/.git git push origin feat/x' \
+  'cd "/x/My Repo/.git/shepherd" && rm -f state.json' 'bash -c "cd x; git push --no-verify origin feat/x"' \
   'export GIT_"DIR"=../r/.git; git push origin feat/x' 'declare -x GIT_{CONFIG_COUNT,}=1; git push origin feat/x'; do
   ok "hook denies: ${c//$'\n'/\\n}" 'denied "$c"'
 done
@@ -90,8 +95,13 @@ ok "push then rm -f is not a force push" '! denied "git push origin feat/x && rm
 ok "cleared push passes" 'pushes "git push -u origin feat/x"'
 ok "git gate chains to the repo pre-push" 'grep -q "^pre-push origin" "$T/repo-hook.log"'
 commit "$W" --amend --allow-empty -m b; clear_head
-ok "git rejects a rewrite of a cleared tree" '! pushes "git push --force origin feat/x"'
-ok "git rejects deleting a shepherd branch" '! pushes "git push origin :feat/x" && git -C "$T/origin.git" rev-parse -q --verify refs/heads/feat/x >/dev/null'
+for c in 'git push --force origin feat/x' 'git push -f origin feat/x' 'git push -uf origin feat/x' 'git push origin +feat/x' \
+  'git push --force-with-lease origin feat/x'; do
+  ok "git rejects a rewrite of a cleared tree: $c" '! pushes "$c"'
+done
+for c in 'git push origin :feat/x' 'git push --delete origin feat/x' 'git push -d origin feat/x'; do
+  ok "git rejects deleting a shepherd branch: $c" '! pushes "$c" && git -C "$T/origin.git" rev-parse -q --verify refs/heads/feat/x >/dev/null'
+done
 
 # 3. merges
 ok "hook denies gh pr merge on line 2" 'denied $'"'"'echo ok\ngh pr merge 1'"'"''
@@ -133,6 +143,7 @@ ok "a worktree added from a gated one gets its own gate" \
 scr=$(cd "$T/r" && bash "$CLI" diagnose start --slug g | sed -n 's/^scratch: //p')
 git init -q "$scr/repo"; commit "$scr/repo" --allow-empty -m init
 git init -q "$scr/wt"; git -C "$scr/wt" config core.worktree "$T/r"
+git init -q "$scr/sp ace"; commit "$scr/sp ace" --allow-empty -m init
 deep='git commit -m x'; for _ in 1 2 3 4 5 6; do deep="bash -c $(printf %q "$deep")"; done
 gdenied() { denied "$1" "${2:-$T/r}" diagnose-guard.sh; }
 for c in $'echo ok\ngit commit -m x' 'git clean -fdx' 'git tag v1' 'gh issue comment 1 -b x' 'gh -R o/r issue close 1' \
@@ -171,6 +182,8 @@ for c in "git -C $scr/repo commit -m x" "cd $scr/repo && git add . && git commit
   ok "guard allows: ${c//$'\n'/\\n}" '! gdenied "$c"'
 done
 ok "guard allows git run from a scratch repo cwd" '! gdenied "git commit -m x" "$scr/repo"'
+ok "guard reads a quoted path with a space as one word" \
+  '! gdenied "cd \"$scr/sp ace\" && git commit -m x" && gdenied "git -C \"$T/a b\" commit -m x" && gdenied "bash -c \"cd /tmp; git commit -m x\""'
 ok "guard denies git on the real repo from a scratch repo cwd" 'gdenied "git -C $T/r commit -m x" "$scr/repo"'
 ok "guard denies an edit in the real repo from a scratch repo cwd" \
   'jq -n --arg d "$scr/repo" --arg f "$T/r/src.c" "{tool_name:\"Write\", tool_input:{file_path:\$f}, cwd:\$d}" | bash "$HOOKS/diagnose-guard.sh" | grep -q "\"deny\""'
