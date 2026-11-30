@@ -255,7 +255,7 @@ fleet_sync() {
 fleet_next() {
   local record="$1" mode max target rows n base active dispatched=0
   fleet_sync "$record"
-  mode=$(jq -r '.dispatch // "bg"' "$record")
+  mode=$(fleet_mode "$record")
   max=$(jq -r '.max // 3' "$record")
   target=$(jq -r .target "$record")
   git fetch -q origin 2>/dev/null
@@ -304,8 +304,10 @@ fleet_start() {
   fleet_next "$record"
 }
 
+fleet_mode() { jq -r '.dispatch // "bg"' "$1"; }
+
 fleet_watch() {
-  if [[ "$(jq -r '.dispatch // "bg"' "$1")" == external ]]; then echo "watch slices: the desktop app sidebar"
+  if [[ "$(fleet_mode "$1")" == external ]]; then echo "watch slices: the desktop app sidebar"
   else echo "watch slices: run \`claude agents\` in a terminal"; fi
 }
 

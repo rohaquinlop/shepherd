@@ -34,7 +34,7 @@ exit 1
 EOF
 chmod +x "$FAKE/bin/claude" "$FAKE/bin/gh"
 unset CLAUDE_CODE_ENTRYPOINT
-export PATH="$FAKE/bin:$PATH" SHEPHERD_FLEET_INTERVAL=1 SHEPHERD_FLEET_START_TIMEOUT=1 CLAUDE_CODE_SESSION_ID=lead-1 CLAUDE_CONFIG_DIR="$T/cfg"
+export PATH="$FAKE/bin:$PATH" SHEPHERD_FLEET_INTERVAL=1 SHEPHERD_FLEET_START_TIMEOUT=1 CLAUDE_CODE_SESSION_ID=lead-1
 claude() { echo called >> "$FAKE/function.log"; }
 export -f claude
 
@@ -139,7 +139,8 @@ ok "stop fails when claude agents fails" '! FAKE_FAIL_AGENTS=1 sh "$A" fleet sto
 ok "logs reads the recorded session, last 200 lines by default" '[[ "$(sh "$A" fleet logs 1 | wc -l | xargs)" == 200 && "$(sh "$A" fleet logs 1 --tail 5 | head -1)" == 296 ]] && [[ "$(cut -f2 "$FAKE/claude.log" | sort -u)" == "logs $(sess 1 | cut -c1-8)" ]]'
 ok "attach prints the command" '[[ "$(sh "$A" fleet attach 1)" == "claude attach $(sess 1 | cut -c1-8)" ]]'
 ok "status names claude agents as the place to watch" '[[ "$(sh "$A" fleet status | head -1)" == "watch slices: run \`claude agents\` in a terminal" ]]'
-ok "every claude call inherits the env, never the shell function" '[[ "$(sort -u "$FAKE/cfg.log")" == "$T/cfg" && ! -e "$FAKE/function.log" ]]'
+: > "$FAKE/cfg.log"
+ok "every claude call inherits the env, never the shell function" 'CLAUDE_CONFIG_DIR="$T/cfg" sh "$A" fleet status >/dev/null && [[ "$(sort -u "$FAKE/cfg.log")" == "$T/cfg" && ! -e "$FAKE/function.log" ]]'
 ok "self names the slice of its worktree" '[[ "$(sh "$(wt 2)" fleet self | jq -c "[.slug, .slice, .base]")" == '"'"'["plan",2,"fleet/plan/slice-1"]'"'"' ]]'
 ok "self fails outside a slice worktree" '! sh "$A" fleet self >/dev/null 2>&1'
 sh "$A" fleet base 2 main
