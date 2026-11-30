@@ -83,7 +83,8 @@ rewrite_reason() {
       --*)
         a=${a%%=*}
         if (( ${#a} >= 5 )) && [[ "--force-with-lease" == "$a"* || "--force" == "$a"* ]]; then echo "$FORCE_REASON"; return; fi
-        if (( ${#a} >= 4 )) && [[ "--delete" == "$a"* ]]; then echo "$DELETE_REASON"; return; fi ;;
+        if (( ${#a} >= 4 )) && [[ "--delete" == "$a"* || "--mirror" == "$a"* ]]; then echo "$DELETE_REASON"; return; fi
+        if (( ${#a} >= 5 )) && [[ "--prune" == "$a"* ]]; then echo "$DELETE_REASON"; return; fi ;;
       -?*)
         flags=${a#-}
         flags=${flags%%o*}
