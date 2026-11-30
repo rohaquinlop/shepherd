@@ -157,7 +157,7 @@ push=0 merge=0 bypass=0 moved=0 reason=""
 shopt -s nocasematch
 for w in ${SHEPHERD_WORDS[@]+"${SHEPHERD_WORDS[@]}"}; do
   [[ "$w" == push ]] && push=1
-  [[ "$w" == -C ]] && moved=1
+  [ "$w" = -C ] && moved=1
   [[ "$w" == --no-v* || "$w" == *hookspath* || "$w" == --git-dir* || "$w" == --work-tree* ]] && bypass=1
 done
 shepherd_names_git_env && bypass=1

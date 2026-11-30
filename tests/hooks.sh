@@ -46,6 +46,7 @@ ok "main worktree keeps its hooksPath" '[[ "$(git -C "$T/r" config core.hooksPat
 ok "hook leaves an uncleared push to the git gate" '! denied "git push origin feat/x"'
 ok "hook checks the tree when the push may run elsewhere" \
   'denied "git -C ../r push origin feat/x" && denied "cd ../r && git push origin feat/x"'
+ok "hook leaves bash -c and git -c pushes to the git gate" '! denied "bash -c \"git push origin feat/x\"" && ! denied "git -c user.name=t push origin feat/x"'
 git -C "$W" config --worktree --unset core.hooksPath
 ok "hook denies an uncleared push when the git gate is not installed" 'denied "git push origin feat/x"'
 (cd "$W" && bash "$CLI" init >/dev/null)
@@ -107,6 +108,10 @@ done
 ok "hook denies gh pr merge on line 2" 'denied $'"'"'echo ok\ngh pr merge 1'"'"''
 ok "hook denies gh api PUT merge" 'denied "gh api -X PUT repos/o/r/pulls/1/merge"'
 ok "hook allows gh api GET merge" '! denied "gh api repos/o/r/pulls/1/merge"'
+for c in $'git commit -m "a\nb" && gh pr merge 1' $'git commit -m "a\nb" && rm -rf .git/shepherd' \
+  $'git commit -m "a\nb" && git config core.hooksPath x' $'cat > f <<EOF\ndon\'t\nEOF\ngh pr merge 1'; do
+  ok "hook denies after a multi-line quote: ${c//$'\n'/\\n}" 'denied "$c"'
+done
 
 # 4. no jq on PATH
 mkdir "$T/bin"; for b in cat dirname git; do ln -s "$(command -v "$b")" "$T/bin/$b"; done
