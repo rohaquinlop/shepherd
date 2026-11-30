@@ -8,7 +8,7 @@
 # SHEPHERD_WORDS with every word, a quoted word split at its spaces. Quotes,
 # backslashes, braces, and commas are dropped, so `pu''sh` and `pu{s,}h` read
 # as `push`; a quoted or backslash-escaped space stays inside its word, and a
-# quoted string may span lines (not in a heredoc body). The
+# quoted string may span lines (not in a heredoc body). A `#` comment is cut. The
 # body of each `$(...)` or backticks is a segment of its own, and a `$` stays
 # in its place. A segment ends at a newline, or at `;`, `&`, `|`, `(`, or `)`
 # outside quotes. Leading `command`, `env`, `sudo`, `time`, `nohup`, `exec`,
@@ -17,48 +17,35 @@
 # With --heredoc-data, a heredoc body is skipped unless its line runs a shell.
 
 SHEPHERD_SEP=$'\x1f'
-_SHEPHERD_HIDDEN=$'\x1e\x1d\x1c\x1b\x1a\x19'
-_SHEPHERD_HEREDOC=$'\x18'
+_SHEPHERD_HIDDEN=$'\x1e\x1d\x1c\x1b\x1a\x19\x18'
 
 shepherd_split_command() {
-  local t=${1//\\$'\n'/ } extra="" body="" skip="" line d='$' data=0 drop=0
+  local t=${1//\\$'\n'/ } extra="" d='$'
   local sub='\$\(([^()]*)\)' tick='`([^`]*)`'
-  local heredoc='<<-?[[:space:]]*['\''"]?([A-Za-z_][A-Za-z0-9_]*)'
-  local shell='(^|[[:space:];&|(])(bash|sh|zsh|dash|ksh|eval|source|\.)([[:space:]]|$)'
-  [[ "${2:-}" == --heredoc-data ]] && data=1
+  _SHEPHERD_DATA=0
+  [[ "${2:-}" == --heredoc-data ]] && _SHEPHERD_DATA=1
   SHEPHERD_SEGMENTS=() SHEPHERD_WORDS=()
   while [[ "$t" =~ $sub || "$t" =~ $tick ]]; do
     t=${t/"${BASH_REMATCH[0]}"/$d}
     extra+=$'\n'${BASH_REMATCH[1]}
   done
-  while IFS= read -r line; do
-    if [[ -n "$skip" ]]; then
-      [[ "${line#"${line%%[![:space:]]*}"}" == "$skip" ]] && skip=""
-      (( drop )) || body+=$_SHEPHERD_HEREDOC$line$'\n'
-      continue
-    fi
-    if [[ "$line" =~ $heredoc ]]; then
-      skip=${BASH_REMATCH[1]} drop=0
-      (( data )) && [[ ! "$line" =~ $shell ]] && drop=1
-    fi
-    body+=$line$'\n'
-  done <<<"$t"
-  _shepherd_split_body "$body$extra" 0
+  _shepherd_split_body "$t$extra" 0
   return 0
 }
 
-# Hide the separators in a quoted run of text: space and tab, ; & | ( ).
+# Hide the separators in a quoted run of text: space and tab, ; & | ( ) <.
 _shepherd_hide() {
   local s=$1 h=$_SHEPHERD_HIDDEN
   s=${s//[[:space:]]/${h:0:1}}; s=${s//;/${h:1:1}}; s=${s//&/${h:2:1}}
-  s=${s//|/${h:3:1}}; s=${s//\(/${h:4:1}}; s=${s//\)/${h:5:1}}
+  s=${s//|/${h:3:1}}; s=${s//\(/${h:4:1}}; s=${s//\)/${h:5:1}}; s=${s//</${h:6:1}}
   _SHEPHERD_OUT=$s
 }
 
-# One line with its quoted and backslash-escaped separators hidden. The quote
-# still open at its end stays in _SHEPHERD_Q for the next line.
+# One line with its quoted and backslash-escaped separators hidden, cut at an
+# unquoted `#` that starts a word. The quote still open at its end stays in
+# _SHEPHERD_Q for the next line.
 _shepherd_protect() {
-  local s=$1 out="" q=$_SHEPHERD_Q chunk c
+  local s=$1 out="" q=$_SHEPHERD_Q chunk c head rest
   while [[ -n "$s" ]]; do
     case "$q" in
       "") chunk=${s%%[\'\"\\]*} ;;
@@ -66,6 +53,15 @@ _shepherd_protect() {
       *) chunk=${s%%[\"\\]*} ;;
     esac
     s=${s:${#chunk}}
+    if [[ -z "$q" && "$chunk" == *#* ]]; then
+      head="" rest=$chunk
+      while [[ "$rest" == *#* ]]; do
+        head+=${rest%%#*} rest=${rest#*#}
+        c=" $out$head"
+        [[ "${c: -1}" == [[:space:]\;\&\|\(] ]] && { chunk=$head s=""; break; }
+        head+="#"
+      done
+    fi
     [[ -n "$q" ]] && { _shepherd_hide "$chunk"; chunk=$_SHEPHERD_OUT; }
     out+=$chunk
     [[ -n "$s" ]] || break
@@ -83,17 +79,30 @@ _shepherd_protect() {
   _SHEPHERD_OUT=$out _SHEPHERD_Q=$q
 }
 
+# Split protected lines into segments. A heredoc is found on the protected
+# line, so a `<<` in quotes or a `<<<` is not one; its body lines reset the
+# quote state, and with --heredoc-data they are dropped unless the line runs
+# a shell.
 _shepherd_split_body() {
-  local body="" line seg w k script=0 scripts="" h=$_SHEPHERD_HIDDEN
+  local body="" line seg w k script=0 scripts="" skip="" drop=0 h=$_SHEPHERD_HIDDEN
+  local heredoc='(^|[^<])<<-?[[:space:]]*['\''"]?([A-Za-z_][A-Za-z0-9_]*)'
+  local shell='(^|[[:space:];&|(])(bash|sh|zsh|dash|ksh|eval|source|\.)([[:space:]]|$)'
   local -a words flat
   _SHEPHERD_Q=""
   while IFS= read -r line; do
-    if [[ "$line" == "$_SHEPHERD_HEREDOC"* ]]; then
+    if [[ -n "$skip" ]]; then
+      [[ "${line#"${line%%[![:space:]]*}"}" == "$skip" ]] && skip=""
+      (( drop )) && continue
       _SHEPHERD_Q=""
-      _shepherd_protect "${line#"$_SHEPHERD_HEREDOC"}"
-      _SHEPHERD_Q=""
-    else
       _shepherd_protect "$line"
+      _SHEPHERD_Q=""
+      body+=$_SHEPHERD_OUT$'\n'
+      continue
+    fi
+    _shepherd_protect "$line"
+    if [[ -z "$_SHEPHERD_Q" && "$_SHEPHERD_OUT" =~ $heredoc ]]; then
+      skip=${BASH_REMATCH[2]} drop=0
+      (( _SHEPHERD_DATA )) && [[ ! "$_SHEPHERD_OUT" =~ $shell ]] && drop=1
     fi
     body+=$_SHEPHERD_OUT
     if [[ -n "$_SHEPHERD_Q" ]]; then body+=${h:0:1}; else body+=$'\n'; fi
@@ -106,7 +115,7 @@ _shepherd_split_body() {
       w=${words[k]}
       [[ "$w" == eval ]] && script=1
       [[ "$w" == *["$h"]* ]] || continue
-      w=$(tr "$h" ' ;&|()' <<<"$w")
+      w=$(tr "$h" ' ;&|()<' <<<"$w")
       words[k]=$w
       { (( k )) && [[ "${words[k-1]}" == -c ]] || (( script )); } && scripts+=$w$'\n'
     done

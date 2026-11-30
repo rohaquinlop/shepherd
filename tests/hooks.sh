@@ -109,7 +109,8 @@ ok "hook denies gh pr merge on line 2" 'denied $'"'"'echo ok\ngh pr merge 1'"'"'
 ok "hook denies gh api PUT merge" 'denied "gh api -X PUT repos/o/r/pulls/1/merge"'
 ok "hook allows gh api GET merge" '! denied "gh api repos/o/r/pulls/1/merge"'
 for c in $'git commit -m "a\nb" && gh pr merge 1' $'git commit -m "a\nb" && rm -rf .git/shepherd' \
-  $'git commit -m "a\nb" && git config core.hooksPath x' $'cat > f <<EOF\ndon\'t\nEOF\ngh pr merge 1'; do
+  $'git commit -m "a\nb" && git config core.hooksPath x' $'cat > f <<EOF\ndon\'t\nEOF\ngh pr merge 1' \
+  $'git commit -m "a <<<x\nb" && rm -rf .git/shepherd' $'echo hi # don\'t\nrm -rf .git/shepherd' $'echo hi # don\'t\ngh pr merge 1'; do
   ok "hook denies after a multi-line quote: ${c//$'\n'/\\n}" 'denied "$c"'
 done
 
@@ -189,6 +190,9 @@ done
 ok "guard allows git run from a scratch repo cwd" '! gdenied "git commit -m x" "$scr/repo"'
 ok "guard reads a quoted path with a space as one word" \
   '! gdenied "cd \"$scr/sp ace\" && git commit -m x" && gdenied "git -C \"$T/a b\" commit -m x" && gdenied "bash -c \"cd /tmp; git commit -m x\""'
+for c in $'cat <<<x\ngit commit -m y' $'echo "<<x"\ngit commit -m y' $'echo hi # don\'t\ngit commit -m y'; do
+  ok "guard denies after a herestring, a quoted <<, or a comment: ${c//$'\n'/\\n}" 'gdenied "$c"'
+done
 ok "guard denies git on the real repo from a scratch repo cwd" 'gdenied "git -C $T/r commit -m x" "$scr/repo"'
 ok "guard denies an edit in the real repo from a scratch repo cwd" \
   'jq -n --arg d "$scr/repo" --arg f "$T/r/src.c" "{tool_name:\"Write\", tool_input:{file_path:\$f}, cwd:\$d}" | bash "$HOOKS/diagnose-guard.sh" | grep -q "\"deny\""'
