@@ -99,7 +99,9 @@ ok "a change between two waits is reported at once" '[[ "$(sh "$A" fleet wait --
 ok "an unchanged fleet times out" '! sh "$A" fleet wait --timeout 0 >/dev/null'
 sh "$(wt 4)" set phase=implement; sh "$A" fleet wait --timeout 0 >/dev/null
 sh "$(wt 4)" set phase=waiting_ci
-ok "a phase change inside running is reported" '[[ "$(sh "$A" fleet wait --timeout 0)" == "slice-4: running/implement -> running/waiting_ci" ]]'
+ok "a phase change inside running stays quiet" '! sh "$A" fleet wait --timeout 0 >/dev/null'
+sh "$(wt 4)" set phase=waiting_user
+ok "a quiet change is still recorded" '[[ "$(sh "$A" fleet wait --timeout 0)" == "slice-4: running/waiting_ci -> input/waiting_user" ]]'
 sh "$(wt 4)" set phase=implement; sh "$A" fleet wait --timeout 0 >/dev/null
 echo MERGED > "$FAKE/pr-11"
 sh "$A" fleet next >/dev/null
