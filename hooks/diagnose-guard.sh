@@ -133,12 +133,12 @@ git_write() {
 }
 
 # A gh command that writes to a PR, an issue, or the API. graphql queries are
-# POSTs too, so a graphql call passes only with a literal query (`query=` and a
-# `{` in one word) and no word that has a mutation, an `@file` value, --input,
-# a `$` or backtick, or held a `$(...)` or `$'...'` (per marks): an unquoted
-# `$VAR` can split into new fields.
+# POSTs too, so a graphql call passes only with a `query=` word and no word
+# that has a mutation, an `@file` value, --input, or a `$` (a `$VAR`, or the
+# mark the splitter leaves for a `$(...)` or backticks): an unquoted `$VAR`
+# can split into new fields.
 gh_write() {
-  local a k=0 query=0
+  local a query=0
   shepherd_gh_parse "$@"
   case "${SHEPHERD_GH_POS[1]:-} ${SHEPHERD_GH_POS[2]:-}" in
     "pr create" | "pr merge" | "pr edit" | "pr comment" | "pr review" | "pr close" | "pr ready" | "pr reopen" \
@@ -147,10 +147,8 @@ gh_write() {
   [[ "${SHEPHERD_GH_POS[1]:-}" == api ]] && (( SHEPHERD_GH_WRITE )) || return 1
   [[ " ${SHEPHERD_GH_POS[*]} " == *" graphql "* ]] || return 0
   for a in "$@"; do
-    [[ "$a" == *mutation* || "$a" == *=@* || "$a" == --input* || "$a" == *'$'* || "$a" == *'`'* \
-      || "${marks[k]:-0}" == 1 ]] && return 0
-    [[ "$a" == *query=*'{'* ]] && query=1
-    k=$((k + 1))
+    [[ "$a" == *mutation* || "$a" == *=@* || "$a" == --input* || "$a" == *'$'* ]] && return 0
+    [[ "$a" == *query=* ]] && query=1
   done
   (( ! query ))
 }
@@ -173,12 +171,9 @@ case "$tool" in
     [[ "$cmd" =~ ^[[:space:]]*(cd|pushd)[[:space:]] ]] && leading=1 || leading=0
     dir=$start
     shepherd_split_command "$cmd" --heredoc-data
-    shepherd_names_git_env "$cmd" && git_env=1 || git_env=0
-    (( SHEPHERD_SPLIT_TRUNCATED )) && [[ "$cmd" == *git* || "$cmd" == *gh* || "$cmd" == *'{'* ]] \
-      && deny "this command nests shells or substitutions too deep, or expands braces too far, to read. Run git and gh as plain commands."
+    shepherd_names_git_env && git_env=1 || git_env=0
     for (( s = 0; s < ${#SHEPHERD_SEGMENTS[@]}; s++ )); do
-      IFS="$SHEPHERD_SEP" read -ra argv <<<"${SHEPHERD_SEGMENTS[s]}"
-      IFS="$SHEPHERD_SEP" read -ra marks <<<"${SHEPHERD_SEGMENT_SUBST[s]}"
+      IFS=$SHEPHERD_SEP read -ra argv <<<"${SHEPHERD_SEGMENTS[s]}"
       case "${argv[0]##*/}" in
         cd | pushd) dir=$(cd_target "${argv[@]:1}") ;;
         popd) dir="" ;;

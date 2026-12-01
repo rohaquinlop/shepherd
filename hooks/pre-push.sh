@@ -1,29 +1,27 @@
 #!/usr/bin/env bash
-# PreToolUse hook on Bash. On a branch with shepherd state, for each simple
+# PreToolUse hook on Bash. On a branch with shepherd state, it denies what the
+# git pre-push gate (hooks/git-pre-push.sh) cannot see, for each simple
 # command in the call (see lib/command.sh):
-#   - deny `gh pr merge` and `gh api` merge writes: shepherd never merges
-#   - deny force pushes and remote deletes: they discard what reviewers already read
-#   - deny `git config` writes of core.hooksPath or extensions.worktreeConfig,
+#   - `gh pr merge` and `gh api` merge writes: shepherd never merges
+#   - `git config` writes of core.hooksPath or extensions.worktreeConfig,
 #     removal or rename of the core or extensions section, and
 #     rm/mv/cp/ln/chmod/unlink of a path in a git dir's shepherd/ (branch
 #     state, the gate dir; not shepherd/_fleet/) or of config.worktree, or any
 #     of them run from inside such a dir (the hook's cwd, or a `cd` to it
 #     earlier in the call): they turn the git gate off
-#   - deny a command with a bare `push` word and a `--no-verify`,
-#     `core.hooksPath`, `--git-dir`, or `--work-tree` word, or a call with such
-#     a command that names GIT_CONFIG*, GIT_DIR, GIT_COMMON_DIR, or
-#     GIT_WORK_TREE in its text or its split words (a brace word or quotes
-#     can build the name): they can skip the git pre-push gate
-#     (hooks/git-pre-push.sh).
+#   - a call with a `push` word and a `--no-verify`, `core.hooksPath`,
+#     `--git-dir`, or `--work-tree` word, or a word that names GIT_CONFIG*,
+#     GIT_DIR, GIT_COMMON_DIR, or GIT_WORK_TREE: they can skip the git gate.
 #     It needs no `git` word, so `$g push` and `$(command -v git) push` count
-#   - deny `git push` unless the worktree is clean and HEAD's tree is the tree
-#     the review gate cleared (see `shepherd clear`). The tree is read before
-#     the call runs, so a `shepherd clear` in the same call does not count; the
-#     reason then says to run it in a separate call.
+# The git gate rejects uncleared trees, force pushes, and deletes of branches
+# with state. Only when the worktree's core.hooksPath is not the gate dir (the
+# gate is not installed), or the call has a `cd`, `pushd`, or `-C` (the push
+# may run where no gate is), does this hook check the push: it then denies a
+# `git push` that forces or deletes, and a call with a `push` word unless the
+# worktree is clean and HEAD's tree is the cleared tree.
 # Every other command, and every branch without state, passes through. A call
-# whose text names none of push, merge, config, shepherd, or _githooks, and has
-# no `{...}` (a brace word can spell them), run outside the shepherd dir, exits
-# before any git command.
+# whose text names none of push, merge, config, shepherd, or _githooks, run
+# outside the shepherd dir, exits before any git command.
 # Without jq it cannot read the call, so on a branch with state (read from the
 # hook's own cwd) it denies any call that names a push or a merge.
 
@@ -53,10 +51,9 @@ deny() {
 }
 
 MERGE_REASON="never merge a shepherd PR. Set phase=done and hand the PR back to the user."
+GATE_REASON="never change or remove the git pre-push gate or shepherd state (core.hooksPath, extensions.worktreeConfig, shepherd/ in the git dir) on a shepherd branch. Ask the user to do it."
 FORCE_REASON="never force-push a shepherd branch. Push follow-up commits so earlier reviews stay valid."
 DELETE_REASON="never delete a shepherd branch on the remote. It holds the PR head reviewers read."
-GATE_REASON="never change or remove the git pre-push gate or shepherd state (core.hooksPath, extensions.worktreeConfig, shepherd/ in the git dir) on a shepherd branch. Ask the user to do it."
-DEEP_REASON="this command nests shells or substitutions too deep, or expands braces too far, to read, and it may run a push or a merge. Run the push as a plain command."
 VERIFY_REASON="never skip the git pre-push gate (--no-verify, core.hooksPath, GIT_CONFIG*, GIT_DIR, --git-dir, --work-tree). Clear the tree with the review gate, then push."
 
 # Merge words anywhere in the command, not only after a `gh` word, so
@@ -77,20 +74,17 @@ is_merge() {
   (( merge_path && SHEPHERD_GH_WRITE ))
 }
 
-# Reasons to deny the push in SHEPHERD_GIT_ARGS / SHEPHERD_GIT_CONFIG, or none.
-push_denial() {
-  local a cfg flags
-  shopt -u nocasematch
-  for cfg in ${SHEPHERD_GIT_CONFIG[@]+"${SHEPHERD_GIT_CONFIG[@]}"}; do
-    [[ "$(tr '[:upper:]' '[:lower:]' <<<"${cfg%%=*}")" == core.hookspath ]] && { echo "$VERIFY_REASON"; return; }
-  done
+# A force push or a remote delete in `git push` words: the reason, else nothing.
+rewrite_reason() {
+  local a flags
+  shepherd_git_parse "$@" && [[ "$SHEPHERD_GIT_SUB" == push ]] || return 0
   for a in ${SHEPHERD_GIT_ARGS[@]+"${SHEPHERD_GIT_ARGS[@]}"}; do
     case "$a" in
       --*)
-        if (( ${#a} >= 8 )) && [[ "--no-verify" == "$a"* ]]; then echo "$VERIFY_REASON"; return; fi
         a=${a%%=*}
         if (( ${#a} >= 5 )) && [[ "--force-with-lease" == "$a"* || "--force" == "$a"* ]]; then echo "$FORCE_REASON"; return; fi
-        if (( ${#a} >= 4 )) && [[ "--delete" == "$a"* ]]; then echo "$DELETE_REASON"; return; fi ;;
+        if (( ${#a} >= 4 )) && [[ "--delete" == "$a"* || "--mirror" == "$a"* ]]; then echo "$DELETE_REASON"; return; fi
+        if (( ${#a} >= 5 )) && [[ "--prune" == "$a"* ]]; then echo "$DELETE_REASON"; return; fi ;;
       -?*)
         flags=${a#-}
         flags=${flags%%o*}
@@ -147,9 +141,10 @@ is_gate_config_write() {
 # A path in a git dir's shepherd/ (branch state, the gate dir) or a
 # config.worktree. Fleet slice worktrees live under shepherd/_fleet/, so that
 # subtree is not state. A leading /shepherd is the tail of a substituted path
-# (`$(git rev-parse --git-dir)/shepherd`), since the splitter drops `$(...)`.
-# The path is matched after `//`, `/./`, and `x/..` collapse; a leading `..`
-# stays, so `/../shepherd` (beside the git dir) is not state.
+# (`$(git rev-parse --git-dir)/shepherd`), since the splitter leaves only a `$`
+# for the `$(...)`. The path is matched after `//`, `/./`, and `x/..`
+# collapse; a leading `..` stays, so `/../shepherd` (beside the git dir) is
+# not state.
 is_state_path() {
   local IFS=/ part p
   local -a parts kept=()
@@ -177,64 +172,52 @@ is_state_path() {
 
 shopt -s nocasematch
 is_state_path "$PWD" && in_state=1 || in_state=0
-(( in_state )) || [[ "$cmd" == *push* || "$cmd" == *merge* || "$cmd" == *config* || "$cmd" == *shepherd* || "$cmd" == *_githooks* || "$cmd" == *'{'*'}'* ]] || exit 0
+text=${cmd//[\'\"\\\{\},]/}
+(( in_state )) || [[ "$text" == *push* || "$text" == *merge* || "$text" == *config* || "$text" == *shepherd* || "$text" == *_githooks* ]] || exit 0
 shopt -u nocasematch
 shepherd_is_active || exit 0
 shepherd_split_command "$cmd"
-push=0 merge=0 bypass=0 push_word=0 clear=0 reason=""
+push=0 merge=0 bypass=0 moved=0 reason=""
 shopt -s nocasematch
+for w in ${SHEPHERD_WORDS[@]+"${SHEPHERD_WORDS[@]}"}; do
+  [[ "$w" == push ]] && push=1
+  [ "$w" = -C ] && moved=1
+  [[ "$w" == --no-v* || "$w" == *hookspath* || "$w" == --git-dir* || "$w" == --work-tree* ]] && bypass=1
+done
+shepherd_names_git_env && bypass=1
 for seg in ${SHEPHERD_SEGMENTS[@]+"${SHEPHERD_SEGMENTS[@]}"}; do
-  IFS="$SHEPHERD_SEP" read -ra argv <<<"$seg"
-  if [[ "$SHEPHERD_SEP$seg$SHEPHERD_SEP" == *"${SHEPHERD_SEP}push$SHEPHERD_SEP"* ]]; then
-    push_word=1
-    for w in "${argv[@]}"; do
-      [[ "$w" == --no-v* || "$w" == *hookspath* || "$w" == --git-dir* || "$w" == --work-tree* ]] && bypass=1
-    done
-  fi
-  for (( k = 0; k + 1 < ${#argv[@]}; k++ )); do
-    [[ "${argv[k]##*/}" == shepherd || "${argv[k]##*/}" == shepherd.sh ]] && [[ "${argv[k+1]}" == clear ]] && clear=1
-  done
+  IFS=$SHEPHERD_SEP read -ra argv <<<"$seg"
   case "${argv[0]##*/}" in
     cd | pushd)
+      moved=1
       is_state_path "${argv[1]:-}" && in_state=1 ;;
     rm | mv | ln | chmod | unlink | cp)
       (( in_state )) && reason=${reason:-$GATE_REASON}
       for w in "${argv[@]:1}"; do
-        is_state_path "$w" && reason=${reason:-$GATE_REASON}
+        is_state_path "${w#\$}" && reason=${reason:-$GATE_REASON}
       done ;;
   esac
-  if is_merge "${argv[@]}"; then
-    merge=1
-  elif shepherd_git_parse "${argv[@]}"; then
-    case "$SHEPHERD_GIT_SUB" in
-      push)
-        push=1
-        [[ -n "$reason" ]] || reason=$(push_denial) ;;
-    esac
-  fi
+  is_merge "${argv[@]}" && merge=1
   is_gate_config_write "${argv[@]}" && reason=${reason:-$GATE_REASON}
 done
-(( push_word )) && shepherd_names_git_env "$cmd" && bypass=1
-(( SHEPHERD_SPLIT_TRUNCATED )) && [[ "$cmd" == *push* || "$cmd" == *merge* || "$cmd" == *'{'* ]] && deep=1 || deep=0
 shopt -u nocasematch
-
-(( push || merge || bypass || deep )) || [[ -n "$reason" ]] || exit 0
-(( bypass )) && [[ -z "$reason" ]] && reason=$VERIFY_REASON
-(( deep )) && [[ -z "$reason" ]] && reason=$DEEP_REASON
 
 (( merge )) && deny "$MERGE_REASON"
 [[ -n "$reason" ]] && deny "$reason"
+(( push )) || exit 0
+(( bypass )) && deny "$VERIFY_REASON"
 
+(( moved )) || [[ "$(git config core.hooksPath 2>/dev/null)" != "$(shepherd_githooks_dir)" ]] || exit 0
+for seg in ${SHEPHERD_SEGMENTS[@]+"${SHEPHERD_SEGMENTS[@]}"}; do
+  IFS=$SHEPHERD_SEP read -ra argv <<<"$seg"
+  reason=$(rewrite_reason "${argv[@]}")
+  [[ -n "$reason" ]] && deny "$reason"
+done
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   deny "the worktree has uncommitted changes. Commit the exact state you reviewed, then push."
 fi
-
 head_tree=$(git rev-parse 'HEAD^{tree}')
 cleared_tree=$(shepherd_get cleared_tree)
-if [[ "$head_tree" != "$cleared_tree" ]]; then
-  chained=""
-  (( clear )) && chained=" This call runs \`shepherd clear\` too, but the gate reads the tree before the call runs: run \`shepherd clear\` in a separate Bash call first, then push."
-  deny "HEAD tree $head_tree is not cleared (cleared: ${cleared_tree:-none}). Run the review gate, or record an exempt delta with \`shepherd clear --exempt <class> --reason <why>\`, then push.$chained"
-fi
+[[ "$head_tree" == "$cleared_tree" ]] || deny "HEAD tree $head_tree is not cleared (cleared: ${cleared_tree:-none}). Run the review gate, or record an exempt delta with \`shepherd clear --exempt <class> --reason <why>\`, then push."
 
 exit 0
