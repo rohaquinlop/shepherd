@@ -333,10 +333,13 @@ fleet_wait() {
   now=$SECONDS
   while :; do
     now_rows=$(snapshot) || exit 1
-    changed=$(jq -rn --argjson a "$seen" --argjson b "$now_rows" '
-      [$b[] as $r | (first($a[] | select(.slice == $r.slice)) // {category: "new"}) as $o | select($o != $r)
-       | "slice-\($r.slice): \($o.category)/\($o.phase // "-") -> \($r.category)/\($r.phase // "-")"] | .[]')
-    if [[ -n "$changed" ]]; then
+    if [[ "$now_rows" != "$seen" ]]; then
+      # Only a category change, or a new question while input, needs the lead;
+      # a phase or PR change inside a category is recorded but stays quiet.
+      changed=$(jq -rn --argjson a "$seen" --argjson b "$now_rows" '
+        [$b[] as $r | (first($a[] | select(.slice == $r.slice)) // {category: "new"}) as $o
+         | select($o.category != $r.category or ($r.category == "input" and $o.question != $r.question))
+         | "slice-\($r.slice): \($o.category)/\($o.phase // "-") -> \($r.category)/\($r.phase // "-")"] | .[]')
       seen=$now_rows
       fleet_save_seen "$record" "$seen"
       # The lead's own dispatches, answers, and re-plans move a slice from
