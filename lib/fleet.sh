@@ -8,10 +8,12 @@
 #
 # A dependent slice is stacked: it starts once each dependency is merged or
 # ready (phase done with a PR), with at most one unmerged dependency, whose
-# branch becomes its base. Status is read live from `claude agents --json`, each
-# worktree's shepherd state, and `gh`; nothing here calls a model.
+# branch becomes its base. A finished slice (phase done, no PR) with no commits
+# ahead of its base counts as merged. Status is read live from
+# `claude agents --json`, each worktree's shepherd state, and `gh`; nothing here
+# calls a model.
 
-FLEET_RANK='{"ready":0,"input":1,"stalled":2,"running":3,"pending":4,"merged":5}'
+FLEET_RANK='{"ready":0,"input":1,"finished":2,"stalled":3,"running":4,"pending":5,"merged":6}'
 
 fleet_dir() { printf '%s/_fleet' "$(shepherd_common_base)"; }
 
@@ -88,32 +90,36 @@ fleet_halt() {
 
 # Live view of every slice as a JSON array, ranked.
 fleet_rows() {
-  local record="$1" agents='[]' n wt state branch pr pr_state rows="[]"
+  local record="$1" agents='[]' n wt state branch pr pr_state commits rows="[]"
   if jq -e 'any(.slices[]; .session != null and .dispatch != "external")' "$record" >/dev/null; then
     agents=$(fleet_agents) || exit 1
   fi
   for n in $(jq -r '.slices | keys[]' "$record" | sort -n); do
     wt=$(jq -r --arg n "$n" '.slices[$n].worktree // empty' "$record")
-    state='{}'; branch=""; pr_state=""
+    state='{}'; branch=""; pr_state=""; commits=""
     if [[ -n "$wt" && -d "$wt" ]]; then
       state=$(cd "$wt" && f=$(shepherd_state_file) && [[ -f "$f" ]] && cat "$f" || echo '{}')
       branch=$(git -C "$wt" branch --show-current 2>/dev/null)
       pr=$(jq -r '.pr // empty' <<<"$state")
       [[ -n "$pr" ]] && pr_state=$(cd "$wt" && gh pr view "$pr" --json state -q .state 2>/dev/null)
+      [[ -z "$pr" && "$(jq -r '.phase // empty' <<<"$state")" == done ]] &&
+        commits=$(git -C "$wt" rev-list --count "$(jq -r --arg n "$n" '.slices[$n].base' "$record")..HEAD" 2>/dev/null)
     fi
     rows=$(jq --arg n "$n" --argjson state "$state" --argjson agents "$agents" \
-      --arg branch "$branch" --arg pr_state "$pr_state" --slurpfile rec "$record" --argjson rank "$FLEET_RANK" '
+      --arg branch "$branch" --arg pr_state "$pr_state" --argjson commits "${commits:-null}" \
+      --slurpfile rec "$record" --argjson rank "$FLEET_RANK" '
       ($rec[0].slices[$n]) as $s
       | ([$agents[] | select(.sessionId == $s.session)][0] // null) as $a
       | ($state.phase // null) as $phase
       | (if $pr_state == "MERGED" then "merged"
          elif $s.session == null then "pending"
          elif $phase == "done" and ($state.pr != null) then "ready"
+         elif $phase == "done" then "finished"
          elif $phase == "waiting_user" then "input"
          elif $s.dispatch != "external" and ($a == null or $a.state == "blocked") then "stalled"
          else "running" end) as $cat
       | . + [{slice: ($n | tonumber), title: $s.title, category: $cat, rank: $rank[$cat],
-              phase: $phase, pr: ($state.pr // null), question: ($state.question // null),
+              phase: $phase, pr: ($state.pr // null), question: ($state.question // null), commits: $commits,
               branch: (if $branch == "" then $s.branch else $branch end), base: $s.base, target: $rec[0].target,
               session: $s.session, dispatch: ($s.dispatch // null), agent: ($a.state // null),
               depends: $s.depends, files: $s.files}]
@@ -126,12 +132,13 @@ fleet_rows() {
 fleet_base() {
   local rows="$1" n="$2" target="$3"
   jq -r --argjson n "$n" --arg target "$target" '
+    def landed: .category == "merged" or (.category == "finished" and .commits == 0);
     (map({key: (.slice | tostring), value: .}) | from_entries) as $by
     | $by[$n | tostring] as $s
     | [$s.depends[] | $by[tostring]] as $deps
-    | if any($deps[]; .category != "merged" and .category != "ready") then empty
+    | if any($deps[]; (landed or .category == "ready") | not) then empty
       elif ([$deps[] | select(.category == "ready")] | length) > 1 then empty
-      elif any(.[]; .session != null and .category != "merged" and .slice != $n
+      elif any(.[]; .session != null and (landed | not) and .slice != $n
                and (.slice as $x | $s.depends | index($x) | not)
                and ((.files - (.files - $s.files)) | length) > 0) then empty
       else ([$deps[] | select(.category == "ready") | .branch][0] // $target) end

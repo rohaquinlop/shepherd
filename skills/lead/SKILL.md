@@ -21,7 +21,7 @@ Set the phase with `$SHEPHERD fleet lead <phase>` before each change. The Stop h
 | `triage` | handling what changed |
 | `waiting_user` | one question to the user is open |
 | `verifying` | checking the result against the goal |
-| `done` | every slice is merged |
+| `done` | every slice is merged, or finished with no commits |
 
 ## 1. Start or resume
 
@@ -46,20 +46,21 @@ Set the phase with `$SHEPHERD fleet lead <phase>` before each change. The Stop h
 - **ready**: `$SHEPHERD fleet next`: a slice that depends on it can now start, stacked on its branch.
 - **merged**: `$SHEPHERD fleet next` to start slices it unblocked.
 - **Stacked on a merged slice**: a slice in **input** or **ready** whose `base` is the `branch` of a **merged** row must move to the fleet's target branch. Tell it with `fleet answer` (with its answer, if it has a question) to merge the target branch, retarget its PR (`gh pr edit <pr> --base <target>`, with `target` from its status row), and review against it (`$SHEPHERD set target_branch=<target>`), then `$SHEPHERD fleet base <N> <target>`. Leave a **running** slice alone: stopping it can cut off an edit; it is handled when it next stops.
+- **finished** (phase `done`, no PR): the slice ended without a PR. Read its `decisions.md` for why. With `commits` 0 (nothing to implement), it counts as merged: `$SHEPHERD fleet next` to start slices it unblocked. With commits (for example no GitHub remote, so no PR), its dependents and any slice that shares its files stay pending: `$SHEPHERD fleet lead waiting_user` and ask the user **one** question: the slice, its branch, why it has no PR, and the options (open the PR by hand, or drop the slice and re-plan its dependents), with your recommendation. When the user answers, act on it, then re-arm (step 2.3). If the user opens the PR, record it in the slice (`cd <worktree> && $SHEPHERD set pr:=<N>`) so it shows as **ready**.
 - **stalled**: read the slice's `decisions.md` first, then `$SHEPHERD fleet logs <N>`, never the full log. Report it to the user with the command `$SHEPHERD fleet attach <N>` prints; do not restart it yourself. An app slice is never stalled: its status comes from its state file only.
 - **running**, **pending**: nothing.
 
 Re-plan when a slice reports work its scope does not cover: add a new `### slice-N:` to the proposal with its dependencies, files, and tests (or edit a slice that has not started), then `fleet next`, which takes the change into the fleet record and starts the slice when it is free. Edits to a started slice do not apply; never widen a running slice.
 
-Then re-arm (step 2.3). The first time every slice is ready or merged, report first (step 4).
+Then re-arm (step 2.3). The first time every slice is ready, merged, or finished, report first (step 4).
 
 ## 4. Report
 
-The first time every slice is ready or merged:
+The first time every slice is ready, merged, or finished:
 
-1. Report the queue in merge order (dependencies first): slice, PR URL, base, and one line on what it does. Say what the user must do: merge in that order. Then list every question you settled and what settled it, and any open item.
+1. Report the queue in merge order (dependencies first): slice, PR URL, base, and one line on what it does. List a finished slice with its branch and "no PR", and say whether it had nothing to implement or needs the user (step 3, **finished**). Say what the user must do: merge in that order. Then list every question you settled and what settled it, and any open item.
 2. Keep waiting (step 2.3): each merge wakes you to retarget the slices stacked on it and start any slice it unblocked.
-3. When every slice is merged, `$SHEPHERD fleet lead verifying`: fetch the target branch and check the proposal's **Idea** and each slice's acceptance table against it. For a gap that needs code, add a slice (step 3, re-plan), set `dispatching`, and go back to step 2. Otherwise list any gap as an open item, then `$SHEPHERD fleet lead done` and say so. Never merge.
+3. When every slice is merged, or finished with no commits, `$SHEPHERD fleet lead verifying`: fetch the target branch and check the proposal's **Idea** and each slice's acceptance table against it. For a gap that needs code, add a slice (step 3, re-plan), set `dispatching`, and go back to step 2. Otherwise list any gap as an open item, then `$SHEPHERD fleet lead done` and say so. Never merge.
 
 ## Never
 

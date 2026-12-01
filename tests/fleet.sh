@@ -189,7 +189,9 @@ ok "next succeeds after a failed start" 'sh "$C" fleet next | grep -q "dispatche
 
 repo() { git init -q -b main "$1"; git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init; }
 picked() { jq -c '[.slices | to_entries[] | select(.value.session != null) | {k: .key, b: .value.base}]' "$1/.git/shepherd/_fleet/plan.json"; }
-slice_done() { (cd "$(jq -r '.slices["1"].worktree' "$1/.git/shepherd/_fleet/plan.json")" && bash "$CLI" init >/dev/null && bash "$CLI" set phase=done pr:=21); }
+slice_wt() { jq -r --arg n "$2" '.slices[$n].worktree' "$1/.git/shepherd/_fleet/plan.json"; }
+slice_set() { local r="$1" n="$2"; shift 2; (cd "$(slice_wt "$r" "$n")" && bash "$CLI" init >/dev/null && bash "$CLI" set "$@"); }
+slice_done() { slice_set "$1" 1 phase=done pr:=21; }
 F="$T/f"; repo "$F"; sh "$F" fleet start "$P" --max 3 >/dev/null; slice_done "$F"; sh "$F" fleet next >/dev/null
 
 E="$T/e"; repo "$E"
@@ -212,6 +214,17 @@ slice_done "$E"
 sh "$E" fleet next >/dev/null
 ok "both modes pick the same slices, next keeps app dispatch without the env" '[[ "$(picked "$E")" == "$(picked "$F")" && "$(picked "$F")" == *slice-1* && ! -e "$FAKE/forbidden.log" ]]'
 unset FAKE_NO_CLAUDE
+
+G="$T/g"; repo "$G"; sh "$G" fleet start "$P" --max 1 >/dev/null; sh "$G" fleet wait --timeout 0 >/dev/null
+slice_set "$G" 1 phase=done
+ok "a done slice with no PR is finished and wakes the lead" '[[ "$(sh "$G" fleet wait --timeout 0)" == "slice-1: running/- -> finished/done" && "$(sh "$G" fleet status --json | jq -c ".[] | select(.slice == 1) | [.category, .commits]")" == '"'"'["finished",0]'"'"' ]]'
+sh "$G" fleet next >/dev/null
+ok "a finished slice with no commits counts as merged" '[[ "$(picked "$G")" == '"'"'[{"k":"1","b":"main"},{"k":"2","b":"main"}]'"'"' ]]'
+H="$T/h"; repo "$H"; sh "$H" fleet start "$P" --max 1 >/dev/null
+git -C "$(slice_wt "$H" 1)" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+slice_set "$H" 1 phase=done
+sh "$H" fleet next >/dev/null
+ok "a finished slice with commits frees its slot but blocks dependents and overlaps" '[[ "$(picked "$H")" == '"'"'[{"k":"1","b":"main"},{"k":"4","b":"main"}]'"'"' ]]'
 : > "$FAKE/claude.log"
 ok "logs refuses a bad --tail before calling claude" '! sh "$A" fleet logs 1 --tail x 2>/dev/null && ! grep -q "	logs " "$FAKE/claude.log"'
 
