@@ -9,11 +9,14 @@
 # A dependent slice is stacked: it starts once each dependency is merged or
 # ready (phase done with a PR), with at most one unmerged dependency, whose
 # branch becomes its base. A finished slice (phase done, no PR) with no commits
-# ahead of its base counts as merged. Status is read live from
+# ahead of its base counts as merged. From the desktop app, every slice gets a
+# worktree and a session at start, since the app starts sessions only on the
+# user's turn; a slice that cannot run yet waits in its session behind a closed
+# gate (`fleet gate`) until `fleet next` opens it. Status is read live from
 # `claude agents --json`, each worktree's shepherd state, and `gh`; nothing here
 # calls a model.
 
-FLEET_RANK='{"ready":0,"input":1,"finished":2,"stalled":3,"running":4,"pending":5,"merged":6}'
+FLEET_RANK='{"ready":0,"input":1,"finished":2,"stalled":3,"running":4,"gated":5,"pending":6,"merged":7}'
 
 fleet_dir() { printf '%s/_fleet' "$(shepherd_common_base)"; }
 
@@ -113,6 +116,7 @@ fleet_rows() {
       | ($state.phase // null) as $phase
       | (if $pr_state == "MERGED" then "merged"
          elif $s.session == null then "pending"
+         elif $s.gate == "closed" then "gated"
          elif $phase == "done" and ($state.pr != null) then "ready"
          elif $phase == "done" then "finished"
          elif $phase == "waiting_user" then "input"
@@ -138,7 +142,7 @@ fleet_base() {
     | [$s.depends[] | $by[tostring]] as $deps
     | if any($deps[]; (landed or .category == "ready") | not) then empty
       elif ([$deps[] | select(.category == "ready")] | length) > 1 then empty
-      elif any(.[]; .session != null and (landed | not) and .slice != $n
+      elif any(.[]; .category != "pending" and .category != "gated" and (landed | not) and .slice != $n
                and (.slice as $x | $s.depends | index($x) | not)
                and ((.files - (.files - $s.files)) | length) > 0) then empty
       else ([$deps[] | select(.category == "ready") | .branch][0] // $target) end
@@ -165,22 +169,25 @@ fleet_bg() {
   (cd "$wt" && command claude --bg -n "$name" "$prompt" >/dev/null) && fleet_await_session "$name" "$since"
 }
 
+fleet_ref() {
+  if git rev-parse --verify -q "origin/$1" >/dev/null; then printf 'origin/%s' "$1"; else printf '%s' "$1"; fi
+}
+
 fleet_dispatch() {
-  local record="$1" n="$2" base="$3" mode="$4" slug proposal branch wt name session ref
+  local record="$1" n="$2" base="$3" mode="$4" gate="${5:-}" slug proposal branch wt name session
   slug=$(jq -r .slug "$record")
   proposal=$(jq -r .proposal "$record")
   branch="fleet/$slug/slice-$n"
   wt="$(fleet_dir)/worktrees/$slug-slice-$n"
   name="shepherd-$slug-slice-$n"
-  ref="$base"
-  git rev-parse --verify -q "origin/$base" >/dev/null && ref="origin/$base"
-  git worktree add -q -b "$branch" "$wt" "$ref" || die "cannot create worktree for slice-$n"
+  git worktree add -q -b "$branch" "$wt" "$(fleet_ref "$base")" || die "cannot create worktree for slice-$n"
   # Recorded before the start, so the session's own `fleet self` finds it. The
   # job name holds the session's place until its real id is known (or, for an
   # external slice, until `fleet bind`).
   if ! fleet_write "$record" --arg n "$n" --arg base "$base" --arg branch "$branch" --arg wt "$wt" --arg session "$name" \
-    --arg mode "$mode" '.slices[$n] += {base: $base, branch: $branch, worktree: $wt, session: $session}
-      + (if $mode == "external" then {dispatch: "external"} else {} end)'; then
+    --arg mode "$mode" --arg gate "$gate" '.slices[$n] += {base: $base, branch: $branch, worktree: $wt, session: $session}
+      + (if $mode == "external" then {dispatch: "external"} else {} end)
+      + (if $gate == "" then {} else {gate: $gate} end)'; then
     git worktree remove --force "$wt"
     git branch -D -q "$branch"
     die "cannot write the fleet record"
@@ -199,6 +206,20 @@ fleet_dispatch() {
   fleet_write "$record" --arg n "$n" --arg session "$session" '.slices[$n].session = $session' \
     || die "slice-$n runs as session $session; set .slices[\"$n\"].session to it in $record"
   echo "dispatched slice-$n on $base ($wt)"
+}
+
+# Moves a gated slice's idle worktree onto its base and opens the gate. A
+# worktree with changes stays closed, so no edit is dropped.
+fleet_open() {
+  local record="$1" n="$2" base="$3" wt
+  wt=$(jq -r --arg n "$n" '.slices[$n].worktree' "$record")
+  if [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
+    echo "slice-$n stays gated: $wt has changes"
+    return 1
+  fi
+  git -C "$wt" reset -q --hard "$(fleet_ref "$base")" || { echo "slice-$n stays gated: cannot move it onto $base"; return 1; }
+  fleet_write "$record" --arg n "$n" --arg base "$base" '.slices[$n] += {base: $base, gate: "open"}' || die "cannot write the fleet record"
+  echo "opened slice-$n on $base"
 }
 
 fleet_bind() {
@@ -248,19 +269,24 @@ fleet_missing() {
 }
 
 # A started slice stays as recorded: its session has already read the proposal.
+# A gated slice keeps its session and worktree but takes the new title,
+# dependencies, and files: its session reads the proposal only once the gate opens.
 fleet_sync() {
   local record="$1" proposal slices missing merge
   proposal=$(jq -r .proposal "$record")
   [[ -f "$proposal" ]] || die "proposal $proposal is gone"
   slices=$(fleet_slices "$proposal")
-  merge='$s + .slices | with_entries(if .value.session == null and $s[.key] != null then .value = $s[.key] else . end)'
+  merge='$s + .slices | with_entries(if $s[.key] == null then .
+    elif .value.session == null then .value = $s[.key]
+    elif .value.gate == "closed" then .value += ($s[.key] | {title, depends, files})
+    else . end)'
   missing=$(fleet_missing "$(jq --argjson s "$slices" "$merge" "$record")")
   [[ -z "$missing" ]] || die "unknown dependency: $missing"
   fleet_write "$record" --argjson s "$slices" ".slices = ($merge)" || die "cannot write the fleet record"
 }
 
 fleet_next() {
-  local record="$1" mode max target rows n base active dispatched=0
+  local record="$1" mode max target rows n base active dispatched=0 skip=" "
   fleet_sync "$record"
   mode=$(fleet_mode "$record")
   max=$(jq -r '.max // 3' "$record")
@@ -271,19 +297,24 @@ fleet_next() {
     active=$(jq '[.[] | select(.category == "running" or .category == "input" or .category == "stalled")] | length' <<<"$rows")
     (( active < max )) || break
     base=""
-    for n in $(jq -r '.[] | select(.category == "pending") | .slice' <<<"$rows" | sort -n); do
+    for n in $(jq -r '.[] | select(.category == "pending" or .category == "gated") | .slice' <<<"$rows" | sort -n); do
+      [[ "$skip" == *" $n "* ]] && continue
       base=$(fleet_base "$rows" "$n" "$target")
       [[ -n "$base" ]] && break
     done
     [[ -n "$base" ]] || break
-    fleet_dispatch "$record" "$n" "$base" "$mode"
+    if jq -e --arg n "$n" '.slices[$n].gate == "closed"' "$record" >/dev/null; then
+      fleet_open "$record" "$n" "$base" || { skip+="$n "; continue; }
+    else
+      fleet_dispatch "$record" "$n" "$base" "$mode"
+    fi
     dispatched=$((dispatched + 1))
   done
   (( dispatched > 0 )) || echo "nothing to dispatch"
 }
 
 fleet_start() {
-  local proposal="$1" max=3 mode=bg slug record dir slices missing
+  local proposal="$1" max=3 mode=bg slug record dir slices missing n
   shift
   while (( $# )); do
     case "$1" in
@@ -308,6 +339,11 @@ fleet_start() {
     --arg mode "$mode" \
     '{slug: $slug, proposal: $proposal, target: $target, max: $max, created: $now, dispatch: $mode, slices: $slices}' \
     >"$record.tmp" && mv "$record.tmp" "$record" || die "cannot write the fleet record"
+  if [[ "$mode" == external ]]; then
+    for n in $(jq -r 'keys[]' <<<"$slices" | sort -n); do
+      fleet_dispatch "$record" "$n" "$(jq -r .target "$record")" external closed
+    done
+  fi
   fleet_next "$record"
 }
 
@@ -330,33 +366,52 @@ fleet_status() {
     (if .pr then "#" + (.pr | tostring) else "-" end), (.branch // "-"), (.question // "")] | @tsv' <<<"$rows"
 }
 
+# Runs "$@" every SHEPHERD_FLEET_INTERVAL seconds until it succeeds (0) or
+# $1 seconds pass (1).
+fleet_poll() {
+  local timeout="$1" interval="${SHEPHERD_FLEET_INTERVAL:-30}" start=$SECONDS
+  shift
+  while :; do
+    "$@" && return 0
+    (( SECONDS - start < timeout )) || return 1
+    sleep "$interval"
+  done
+}
+
+fleet_snapshot() {
+  local rows
+  rows=$(fleet_rows "$1") || exit 1
+  jq -c 'map({slice, category, phase, pr, question}) | sort_by(.slice)' <<<"$rows"
+}
+
+# Prints the changes that need the lead since `seen` (set by fleet_wait).
+fleet_changed() {
+  local record="$1" now_rows changed
+  now_rows=$(fleet_snapshot "$record") || exit 1
+  [[ "$now_rows" != "$seen" ]] || return 1
+  # Only a category change, or a new question while input, needs the lead;
+  # a phase or PR change inside a category is recorded but stays quiet.
+  changed=$(jq -rn --argjson a "$seen" --argjson b "$now_rows" '
+    [$b[] as $r | (first($a[] | select(.slice == $r.slice)) // {category: "new"}) as $o
+     | select($o.category != $r.category or ($r.category == "input" and $o.question != $r.question))
+     | "slice-\($r.slice): \($o.category)/\($o.phase // "-") -> \($r.category)/\($r.phase // "-")"] | .[]')
+  seen=$now_rows
+  fleet_save_seen "$record" "$seen"
+  # The lead's own dispatches, gate openings, answers, and re-plans move a
+  # slice from new, pending, gated, input, or ready to running, pending, or
+  # gated; those do not wake it.
+  changed=$(grep -Ev '^slice-[0-9]+: (new|pending|gated|input|ready)/[^ ]* -> (running|pending|gated)/' <<<"$changed")
+  [[ -n "$changed" ]] || return 1
+  echo "$changed"
+}
+
 # Compares against the snapshot the last wait saw (`.seen` in the record), so a
 # change made while the lead was busy between two waits is still reported. The
 # first wait compares against nothing, so it reports a slice already waiting.
 fleet_wait() {
-  local record="$1" timeout="${2:-1800}" interval="${SHEPHERD_FLEET_INTERVAL:-30}" seen now now_rows changed
-  snapshot() { local rows; rows=$(fleet_rows "$record") || exit 1; jq -c 'map({slice, category, phase, pr, question}) | sort_by(.slice)' <<<"$rows"; }
+  local record="$1" timeout="${2:-1800}" seen
   seen=$(jq -c '.seen // []' "$record")
-  now=$SECONDS
-  while :; do
-    now_rows=$(snapshot) || exit 1
-    if [[ "$now_rows" != "$seen" ]]; then
-      # Only a category change, or a new question while input, needs the lead;
-      # a phase or PR change inside a category is recorded but stays quiet.
-      changed=$(jq -rn --argjson a "$seen" --argjson b "$now_rows" '
-        [$b[] as $r | (first($a[] | select(.slice == $r.slice)) // {category: "new"}) as $o
-         | select($o.category != $r.category or ($r.category == "input" and $o.question != $r.question))
-         | "slice-\($r.slice): \($o.category)/\($o.phase // "-") -> \($r.category)/\($r.phase // "-")"] | .[]')
-      seen=$now_rows
-      fleet_save_seen "$record" "$seen"
-      # The lead's own dispatches, answers, and re-plans move a slice from
-      # new, pending, input, or ready to running or pending; those do not wake it.
-      changed=$(grep -Ev '^slice-[0-9]+: (new|pending|input|ready)/[^ ]* -> (running|pending)/' <<<"$changed")
-      [[ -n "$changed" ]] && { echo "$changed"; return 0; }
-    fi
-    (( SECONDS - now < timeout )) || break
-    sleep "$interval"
-  done
+  fleet_poll "$timeout" fleet_changed "$record" && return 0
   echo "no fleet change after ${timeout}s"
   exit 3
 }
@@ -425,13 +480,35 @@ fleet_lead() {
     '.lead = {phase: $phase, root: $root, session: $session, stop_blocks: 0, updated_at: $now}' || die "cannot write the fleet record"
 }
 
+fleet_self_record() { fleet_find 'any(.slices[]; .worktree == $r)' || die "this worktree is not a fleet slice"; }
+
 fleet_self() {
   local file
-  file=$(fleet_find 'any(.slices[]; .worktree == $r)') || die "this worktree is not a fleet slice"
+  file=$(fleet_self_record) || exit 1
   jq --arg r "$(shepherd_root)" '
     . as $f | .slices | to_entries[] | select(.value.worktree == $r)
-    | {slug: $f.slug, slice: (.key | tonumber), base: .value.base, target: $f.target}
+    | {slug: $f.slug, slice: (.key | tonumber), base: .value.base, target: $f.target, gate: (.value.gate // "open")}
   ' "$file"
+}
+
+fleet_gate_open() { jq -e --arg r "$2" 'any(.slices[]; .worktree == $r and .gate != "closed")' "$1" >/dev/null; }
+
+# Run in a gated slice's session, in the background: exits 0 once the lead's
+# `fleet next` opens the gate, 3 when it is still closed after the timeout.
+fleet_gate() {
+  local timeout=1800 file root
+  if (( $# )); then
+    [[ $# -eq 2 && "$1" == "--timeout" && "$2" =~ ^[0-9]+$ ]] || die "fleet gate [--timeout S]"
+    timeout="$2"
+  fi
+  file=$(fleet_self_record) || exit 1
+  root=$(shepherd_root)
+  if fleet_poll "$timeout" fleet_gate_open "$file" "$root"; then
+    echo "gate open: base $(jq -r --arg r "$root" '.slices[] | select(.worktree == $r) | .base' "$file")"
+    return 0
+  fi
+  echo "gate still closed after ${timeout}s"
+  exit 3
 }
 
 cmd_fleet() {
@@ -439,6 +516,7 @@ cmd_fleet() {
   shift
   [[ "$sub" == start ]] && { fleet_start "$@"; return; }
   [[ "$sub" == self ]] && { fleet_self; return; }
+  [[ "$sub" == gate ]] && { fleet_gate "$@"; return; }
   if [[ "$1" == "--fleet" ]]; then slug="$2"; shift 2; fi
   case "$sub" in
     status|wait|next|answer|stop|lead|base|logs|attach|bind) record=$(fleet_record "$slug") || exit 1 ;;
@@ -454,6 +532,6 @@ cmd_fleet() {
     logs) fleet_logs "$record" "$@" ;;
     attach) fleet_attach "$record" "$1" ;;
     bind) fleet_bind "$record" "$@" ;;
-    *) die "fleet start <proposal> [--max N] | status [--json] | wait [--timeout S] | next | answer N FILE | base N BRANCH | logs N [--tail N] | attach N | bind N REF | stop | lead PHASE (each takes --fleet SLUG after it) | self" ;;
+    *) die "fleet start <proposal> [--max N] | status [--json] | wait [--timeout S] | next | answer N FILE | base N BRANCH | logs N [--tail N] | attach N | bind N REF | stop | lead PHASE (each takes --fleet SLUG after it) | self | gate [--timeout S]" ;;
   esac
 }

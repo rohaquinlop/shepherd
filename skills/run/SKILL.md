@@ -91,7 +91,8 @@ Before every phase change, run `$SHEPHERD set phase=<phase>`.
     Its verdict must be `feasible` or `feasible with conditions`; otherwise stop and report the
     verdict. With `#slice-N`, the source is the `### slice-N:` section plus the proposal's rules,
     impact map, decisions, and recommendation. If `$SHEPHERD fleet self` succeeds, this worktree is
-    a fleet slice: the fleet already checked its dependencies, and its `base` (a dependency's
+    a fleet slice. While `gate` is `closed`, end the turn on a background `$SHEPHERD fleet gate`.
+    The fleet checked its dependencies, and its `base` (a dependency's
     branch for a stacked slice, else the target branch) goes to `init --target`, so reviews and the
     PR use it. Otherwise check that every slice it depends on is done (its acceptance tests exist
     and pass on the target branch), else stop and name the missing slice. Without an anchor, the

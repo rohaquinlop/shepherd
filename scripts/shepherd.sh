@@ -32,11 +32,13 @@
 #   diagnose start --slug SLUG | status | end   diagnosis write-up, scratch dir, edit guard
 #   propose start --slug SLUG | status | end    proposal write-up, scratch dir, same edit guard
 #   fleet start PROPOSAL [--max N]     start a session per ready slice, each in its own worktree;
-#                                      from the desktop app, print each slice for an app session instead
+#                                      from the desktop app, print every slice for an app session instead;
+#                                      a slice that cannot run yet waits behind a closed gate
 #   fleet status [--json] | wait [--timeout S] | next | answer N FILE | base N BRANCH | stop
 #         | logs N [--tail N] | attach N | bind N REF
 #                                      | lead PHASE; with several fleets, add --fleet SLUG after the subcommand
-#   fleet self                         this worktree's slice: slug, slice, base, target
+#   fleet gate [--timeout S]           in a slice worktree: wait until its gate opens (exit 0), or 3 on timeout
+#   fleet self                         this worktree's slice: slug, slice, base, target, gate
 
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/state.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/fleet.sh"
