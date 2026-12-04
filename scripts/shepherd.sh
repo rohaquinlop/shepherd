@@ -37,8 +37,8 @@
 #   fleet status [--json] | wait [--timeout S] | next | answer N FILE | base N BRANCH | stop
 #         | logs N [--tail N] | attach N | bind N REF
 #                                      | lead PHASE; with several fleets, add --fleet SLUG after the subcommand
-#   fleet self                         this worktree's slice: slug, slice, base, target, gate
 #   fleet gate [--timeout S]           in a slice worktree: wait until its gate opens (exit 0), or 3 on timeout
+#   fleet self                         this worktree's slice: slug, slice, base, target, gate
 
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/state.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/fleet.sh"
