@@ -214,10 +214,10 @@ fleet_open() {
   local record="$1" n="$2" base="$3" wt
   wt=$(jq -r --arg n "$n" '.slices[$n].worktree' "$record")
   if [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
-    echo "shepherd: slice-$n stays gated: $wt has changes" >&2
+    echo "slice-$n stays gated: $wt has changes"
     return 1
   fi
-  git -C "$wt" reset -q --hard "$(fleet_ref "$base")" || { echo "shepherd: cannot move slice-$n onto $base" >&2; return 1; }
+  git -C "$wt" reset -q --hard "$(fleet_ref "$base")" || { echo "slice-$n stays gated: cannot move it onto $base"; return 1; }
   fleet_write "$record" --arg n "$n" --arg base "$base" '.slices[$n] += {base: $base, gate: "open"}' || die "cannot write the fleet record"
   echo "opened slice-$n on $base"
 }
@@ -497,8 +497,8 @@ fleet_gate_open() { jq -e --arg r "$2" 'any(.slices[]; .worktree == $r and .gate
 # `fleet next` opens the gate, 3 when it is still closed after the timeout.
 fleet_gate() {
   local timeout=1800 file root
-  if [[ "$1" == "--timeout" ]]; then
-    [[ "$2" =~ ^[0-9]+$ ]] || die "fleet gate [--timeout S]"
+  if (( $# )); then
+    [[ $# -eq 2 && "$1" == "--timeout" && "$2" =~ ^[0-9]+$ ]] || die "fleet gate [--timeout S]"
     timeout="$2"
   fi
   file=$(fleet_self_record) || exit 1
