@@ -790,12 +790,9 @@ cmd_prove_fails() {
   while IFS= read -r file; do
     mkdir -p "$tmp/base/$(dirname "$file")" && cp -p "$file" "$tmp/base/$file" || prove_die "could not copy $file"
   done <<<"$files"
+  (cd "$tmp/base" && command -v "$1" >/dev/null) || prove_die "cannot run $1 on the merge base"
   (cd "$tmp/base" && "$@") >"$tmp/out" 2>&1
   rc=$?
-  if (( rc == 126 || rc == 127 )); then
-    tail -n 20 "$tmp/out" >&2
-    prove_die "could not run the command (exit $rc): $*"
-  fi
   cmd=$(printf '%q ' "$@")
   if (( rc == 0 )); then verdict="passes without the change, so it proves nothing"; else verdict="fails without the change"; fi
   tail_out=$(tail -n 20 "$tmp/out")

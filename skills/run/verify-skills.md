@@ -27,12 +27,12 @@ at stage 3 step 4, so the reviewer can read them.
 Prove each new or changed test can fail: run `$SHEPHERD prove-fails -- <test command>` with the
 command that runs only that test. It runs the command on the merge base with only the branch's
 changed test files copied in, records a decision, and exits 0 if the test fails there, 1 if it
-passes, 2 if it could not run (including a command that exits 126 or 127). Put the exit code and verdict in `--verified`.
+passes, 2 if it could not start the command. Put the exit code and verdict in `--verified`.
 
 - Exit 1: the test passes without the change, so it proves nothing. Rewrite it to check behavior
   the change adds or fixes, through the public path, not the implementation's internals.
 - Exit 0: read the output. The test must fail on the behavior it checks, not on an unrelated
-  error such as a missing fixture or a broken setup.
+  error such as a missing fixture, a broken setup, or a wrong test path.
 
 ## Failures
 
