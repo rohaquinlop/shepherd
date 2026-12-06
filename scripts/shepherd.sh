@@ -28,6 +28,8 @@
 #   wait-review [--timeout SECONDS]    block until a new PR review or comment lands
 #   wait-merge [--timeout SECONDS]     block until the PR is merged (exit 0) or closed (exit 4)
 #   after-merge                        once merged: fetch, switch to the target branch, fast-forward
+#   prove-fails -- TEST COMMAND        run the command on the merge base with only the branch's changed
+#                                      test files copied in; exit 0 if it fails there, 1 if it passes
 #   source-commit FILE                 commit an uncommitted write-up (the run's source) on this branch
 #   diagnose start --slug SLUG | status | end   diagnosis write-up, scratch dir, edit guard
 #   propose start --slug SLUG | status | end    proposal write-up, scratch dir, same edit guard
@@ -164,6 +166,10 @@ cmd_branch_name() {
   fi
 }
 
+target_ref() {
+  if git rev-parse --verify --quiet "origin/$1" >/dev/null; then echo "origin/$1"; else echo "$1"; fi
+}
+
 # Switch to the rendered name: branch off the target branch, or rename a
 # branch nobody has worked on yet (no commits ahead of the target, no upstream,
 # no shepherd state), such as one a harness created for a fresh worktree.
@@ -172,8 +178,7 @@ apply_branch_name() {
   local name="$1" current target base
   current=$(shepherd_branch)
   target=$(shepherd_target_branch)
-  base="origin/$target"
-  git rev-parse --verify --quiet "$base" >/dev/null || base="$target"
+  base=$(target_ref "$target")
   if [[ "$current" == "$name" ]]; then
     :
   elif [[ "$current" == "$target" ]]; then
@@ -750,6 +755,53 @@ cmd_after_merge() {
   echo "PR #$pr merged; on $target at $(git rev-parse --short HEAD)"
 }
 
+TEST_PATHSPECS=(':(glob)**/test/**' ':(glob)**/tests/**' ':(glob)**/spec/**' ':(glob)**/__tests__/**'
+  ':(glob)**/test_*' ':(glob)**/*_test.*' ':(glob)**/*.test.*' ':(glob)**/*_spec.*' ':(glob)**/*.spec.*'
+  ':(glob)**/*Test.*' ':(glob)**/*Tests.*')
+
+# Exit 2, so a setup error never reads as "failed on the base" (0) or "passed" (1).
+prove_die() { echo "shepherd: $*" >&2; exit 2; }
+
+prove_cleanup() {
+  git worktree remove --force "$1/base" >/dev/null 2>&1
+  rm -rf "$1"
+  git worktree prune
+}
+
+cmd_prove_fails() {
+  [[ "${1:-}" == "--" && $# -gt 1 ]] || prove_die "prove-fails -- TEST COMMAND"
+  shift
+  shepherd_is_active || prove_die "no state for this branch; run \`shepherd init\` first"
+  local root target base short files file tmp rc cmd verdict tail_out
+  root=$(shepherd_root)
+  cd "$root" || prove_die "cannot enter $root"
+  target=$(shepherd_get target_branch)
+  target=${target:-$(shepherd_target_branch)}
+  base=$(git merge-base "$(target_ref "$target")" HEAD 2>/dev/null) || prove_die "no merge base between HEAD and $target"
+  short=$(git rev-parse --short "$base")
+  files=$({
+    git diff --name-only --diff-filter=d "$base" -- "${TEST_PATHSPECS[@]}"
+    git ls-files --others --exclude-standard -- "${TEST_PATHSPECS[@]}"
+  } | sort -u)
+  [[ -n "$files" ]] || prove_die "no test file changed since $short"
+  tmp=$(mktemp -d)
+  trap "prove_cleanup $(printf %q "$tmp")" EXIT
+  git worktree add --quiet --detach "$tmp/base" "$base" || prove_die "could not create a worktree at $short"
+  while IFS= read -r file; do
+    mkdir -p "$tmp/base/$(dirname "$file")" && cp -p "$file" "$tmp/base/$file" || prove_die "could not copy $file"
+  done <<<"$files"
+  (cd "$tmp/base" && "$@") >"$tmp/out" 2>&1
+  rc=$?
+  cmd=$(printf '%q ' "$@")
+  if (( rc == 0 )); then verdict="passes without the change, so it proves nothing"; else verdict="fails without the change"; fi
+  tail_out=$(tail -n 20 "$tmp/out")
+  cmd_decision --title "prove-fails: ${cmd% }" \
+    --decision "exit $rc on merge base $short: $verdict"$'\n\n  ```\n'"$(sed 's/^/  /' <<<"$tail_out")"$'\n  ```' \
+    --why "copied only the changed test files: $(tr '\n' ' ' <<<"$files" | sed 's/ $//')"
+  printf '%s\n' "$tail_out" "exit $rc on merge base $short: $verdict"
+  (( rc != 0 ))
+}
+
 # A fleet slice reads the proposal from the main checkout, outside its own
 # worktree, so that file is left alone.
 cmd_source_commit() {
@@ -794,6 +846,7 @@ case "$sub" in
   wait-review) cmd_wait_review "$@" ;;
   wait-merge) cmd_wait_merge "$@" ;;
   after-merge) cmd_after_merge ;;
+  prove-fails) cmd_prove_fails "$@" ;;
   source-commit) cmd_source_commit "$@" ;;
   diagnose|propose) guarded_session "$sub" "$@" ;;
   fleet) cmd_fleet "$@" ;;
