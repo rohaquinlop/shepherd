@@ -120,7 +120,7 @@ ok "skill: smaller than 21460 bytes" '(( $(wc -c <"$SK") < 21460 ))'
 for f in plan-review.md exempt.md hosted-review.md sources.md verify-skills.md; do
   ok "skill: names and ships $f" 'grep -q "\`$f\`" "$SK" && [[ -s "$REPO/skills/run/$f" ]]'
 done
-ok "reviewer: rubric names verify-skill evidence" 'grep -q "verify skill" "$REPO/agents/reviewer.md" && grep -q "evidence" "$REPO/agents/reviewer.md"'
+ok "reviewer: rubric names verify-skill evidence" 'grep -q "result and evidence present" "$REPO/agents/reviewer.md"'
 ok "verify-skills: committed before a fleet slice uses it" 'grep -q "must be committed" "$REPO/skills/run/verify-skills.md" && grep -q "fleet slice" "$REPO/skills/run/verify-skills.md"'
 ok "skill: CI watch output goes to /dev/null" 'grep -qF "gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>" "$SK"'
 ok "skill: fleet slice never uses the question tool" 'sed -n "/^## Interrupts/,/^## Never/p" "$SK" | grep -q "fleet self. succeeds), never use the question tool"'
