@@ -167,6 +167,10 @@ cmd_branch_name() {
   fi
 }
 
+target_ref() {
+  if git rev-parse --verify --quiet "origin/$1" >/dev/null; then echo "origin/$1"; else echo "$1"; fi
+}
+
 # Switch to the rendered name: branch off the target branch, or rename a
 # branch nobody has worked on yet (no commits ahead of the target, no upstream,
 # no shepherd state), such as one a harness created for a fresh worktree.
@@ -175,8 +179,7 @@ apply_branch_name() {
   local name="$1" current target base
   current=$(shepherd_branch)
   target=$(shepherd_target_branch)
-  base="origin/$target"
-  git rev-parse --verify --quiet "$base" >/dev/null || base="$target"
+  base=$(target_ref "$target")
   if [[ "$current" == "$name" ]]; then
     :
   elif [[ "$current" == "$target" ]]; then
@@ -801,9 +804,7 @@ cmd_verify_skills() {
     target=""
     shepherd_is_active && target=$(shepherd_get target_branch)
     target=${target:-$(shepherd_target_branch)}
-    base="origin/$target"
-    git rev-parse --verify --quiet "$base" >/dev/null || base="$target"
-    base=$(git merge-base "$base" HEAD 2>/dev/null) || die "no merge base between HEAD and $target"
+    base=$(git merge-base "$(target_ref "$target")" HEAD 2>/dev/null) || die "no merge base between HEAD and $target"
   fi
   for file in .claude/skills/*/verify.json; do
     [[ -f "$file" ]] || continue

@@ -16,8 +16,7 @@ echo a >"$R/src/api/a.sh"; echo u >"$R/src/ui/u.js"; echo d >"$R/docs/d.md"
 skill verify-ui '{"kind": "app", "run": "npm run verify ui", "covers": ["src/ui/**"]}'
 skill formal-api '{"kind": "formal", "run": "make tla", "covers": ["src/api/**"], "synced_at": "PLACEHOLDER"}'
 commit init
-sed -i.bak "s/PLACEHOLDER/$(git -C "$R" rev-parse HEAD)/" "$R/.claude/skills/formal-api/verify.json"
-rm "$R/.claude/skills/formal-api/verify.json.bak"
+jq --arg s "$(git -C "$R" rev-parse HEAD)" '.synced_at = $s' "$R/.claude/skills/formal-api/verify.json" >"$T/v" && mv "$T/v" "$R/.claude/skills/formal-api/verify.json"
 skill broken '{"kind": "app", "run": '
 skill no-covers '{"kind": "app", "run": "x"}'
 commit "sync and broken skills"
