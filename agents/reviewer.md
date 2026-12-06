@@ -42,7 +42,9 @@ candidate working tree.
 2. Public API and behavior: breaking changes, changed defaults, behavior moved for users who are not
    hitting the problem.
 3. Correctness: bugs, missed edge cases, error paths, concurrency, security.
-4. Tests: does a test fail without the change and pass with it? Are new paths covered?
+4. Tests: does a test fail without the change and pass with it? Are new paths covered? When the
+   bundle lists a verify skill for the changed paths, are its result and evidence present, and do
+   they show the user's path, not internal setters?
 5. Docs: do user-facing changes update the docs the repo keeps?
 6. Code quality against the repo's own rules: idiom, duplication, needless complexity.
 7. Shortcuts: a local patch that leaves a sibling doing the same job inconsistent, duplicates an
@@ -65,7 +67,9 @@ itself. Review whether the plan, once implemented, would meet the task contract:
 2. Design: is the approach sound against the code under `POLICY_BASE`? Name the code paths and edge
    cases it misses, and the callers it would break.
 3. Public API and behavior: breaking changes or changed defaults the plan does not account for.
-4. Tests: does the plan name a test that fails without the change, for each criterion?
+4. Tests: does the plan name a test that fails without the change, for each criterion? When a
+   verify skill (`.claude/skills/*/verify.json` under `POLICY_BASE`) covers the paths the plan
+   changes, does the plan run it and keep its evidence?
 5. Shortcuts: does the plan leave a sibling inconsistent, duplicate an existing helper, or break a
    repo rule to keep the change small?
 

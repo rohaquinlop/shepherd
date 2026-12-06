@@ -78,7 +78,7 @@ Each generated skill ships a `verify.json` beside its `SKILL.md`: `kind` (`app` 
 
 | Part | Role |
 |---|---|
-| `skills/run` | The playbook. Claude follows it in your main session and writes the code there. |
+| `skills/run` | The playbook. Claude follows it in your main session and writes the code there. It runs the project's verify skills that cover the changed files and hands their evidence to the reviewer. |
 | `skills/diagnose` | Finds and proves a root cause, writes it to `docs/diagnoses/`. Never fixes. |
 | `skills/propose` | Checks whether an idea is possible, writes a verdict, options, and slices to `docs/proposals/`. Never implements. |
 | `skills/lead` | Coordinates a goal: proposes slices, runs them in parallel through the fleet commands, settles their questions, reports the merge queue. Never implements or merges. |
