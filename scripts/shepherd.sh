@@ -29,6 +29,9 @@
 #   wait-merge [--timeout SECONDS]     block until the PR is merged (exit 0) or closed (exit 4)
 #   after-merge                        once merged: fetch, switch to the target branch, fast-forward
 #   source-commit FILE                 commit an uncommitted write-up (the run's source) on this branch
+#   verify-skills [--changed]          list .claude/skills/*/verify.json as skill, kind, run (tab-separated);
+#                                      --changed keeps those whose covers match the branch diff, with
+#                                      `stale` when a covered file changed after synced_at
 #   diagnose start --slug SLUG | status | end   diagnosis write-up, scratch dir, edit guard
 #   propose start --slug SLUG | status | end    proposal write-up, scratch dir, same edit guard
 #   fleet start PROPOSAL [--max N]     start a session per ready slice, each in its own worktree;
@@ -164,6 +167,10 @@ cmd_branch_name() {
   fi
 }
 
+target_ref() {
+  if git rev-parse --verify --quiet "origin/$1" >/dev/null; then echo "origin/$1"; else echo "$1"; fi
+}
+
 # Switch to the rendered name: branch off the target branch, or rename a
 # branch nobody has worked on yet (no commits ahead of the target, no upstream,
 # no shepherd state), such as one a harness created for a fresh worktree.
@@ -172,8 +179,7 @@ apply_branch_name() {
   local name="$1" current target base
   current=$(shepherd_branch)
   target=$(shepherd_target_branch)
-  base="origin/$target"
-  git rev-parse --verify --quiet "$base" >/dev/null || base="$target"
+  base=$(target_ref "$target")
   if [[ "$current" == "$name" ]]; then
     :
   elif [[ "$current" == "$target" ]]; then
@@ -770,6 +776,65 @@ cmd_source_commit() {
   echo "committed $file"
 }
 
+VERIFY_JSON_VALID='type == "object" and (.kind == "app" or .kind == "formal")
+  and (.run | type == "string" and length > 0)
+  and (.covers | type == "array" and all(type == "string" and length > 0))
+  and ((.synced_at // "") | type == "string")'
+
+# Files matching the pathspecs that differ from REV in the work tree, plus
+# untracked ones, so a change counts before it is committed.
+covered_changes() {
+  local rev="$1"
+  shift
+  git diff --name-only "$rev" -- "$@"
+  git ls-files --others --exclude-standard -- "$@"
+}
+
+cmd_verify_skills() {
+  local changed="" root target base="" file name kind run synced spec specs line
+  case "$*" in
+    "") ;;
+    --changed) changed=1 ;;
+    *) die "verify-skills [--changed]" ;;
+  esac
+  root=$(shepherd_root)
+  [[ -n "$root" ]] || die "not inside a git repository"
+  cd "$root" || die "cannot enter $root"
+  if [[ -n "$changed" ]]; then
+    target=""
+    shepherd_is_active && target=$(shepherd_get target_branch)
+    target=${target:-$(shepherd_target_branch)}
+    base=$(git merge-base "$(target_ref "$target")" HEAD 2>/dev/null) || die "no merge base between HEAD and $target"
+  fi
+  for file in .claude/skills/*/verify.json; do
+    [[ -f "$file" ]] || continue
+    name=$(basename "$(dirname "$file")")
+    if ! jq -e "$VERIFY_JSON_VALID" "$file" >/dev/null 2>&1; then
+      echo "shepherd: skipping $name: invalid $file" >&2
+      continue
+    fi
+    kind=$(jq -r .kind "$file")
+    run=$(jq -r .run "$file")
+    line="$name"$'\t'"$kind"$'\t'"$run"
+    if [[ -n "$changed" ]]; then
+      specs=()
+      while IFS= read -r spec; do specs+=(":(glob)$spec"); done < <(jq -r '.covers[]' "$file")
+      (( ${#specs[@]} > 0 )) || continue
+      [[ -n "$(covered_changes "$base" "${specs[@]}")" ]] || continue
+      synced=$(jq -r '.synced_at // ""' "$file")
+      if [[ -n "$synced" ]]; then
+        if ! git rev-parse --verify --quiet "$synced^{commit}" >/dev/null; then
+          echo "shepherd: $name: synced_at $synced is not a commit here; marking stale" >&2
+          line+=$'\tstale'
+        elif [[ -n "$(covered_changes "$synced" "${specs[@]}")" ]]; then
+          line+=$'\tstale'
+        fi
+      fi
+    fi
+    printf '%s\n' "$line"
+  done
+}
+
 command -v jq >/dev/null || die "jq is required"
 
 sub="$1"
@@ -795,6 +860,7 @@ case "$sub" in
   wait-merge) cmd_wait_merge "$@" ;;
   after-merge) cmd_after_merge ;;
   source-commit) cmd_source_commit "$@" ;;
+  verify-skills) cmd_verify_skills "$@" ;;
   diagnose|propose) guarded_session "$sub" "$@" ;;
   fleet) cmd_fleet "$@" ;;
   *) sed -n '2,${/^#/!q;s/^# \{0,1\}//;p;}' "${BASH_SOURCE[0]}"; exit 2 ;;
