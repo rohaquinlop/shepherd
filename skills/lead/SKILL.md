@@ -60,7 +60,7 @@ The first time every slice is ready, merged, or finished:
 
 1. Report the queue in merge order (dependencies first): slice, PR URL, base, and one line on what it does. List a finished slice with its branch and "no PR", and say whether it had nothing to implement or needs the user (step 3, **finished**). Say what the user must do: merge in that order. Then list every question you settled and what settled it, and any open item.
 2. Keep waiting (step 2.3): each merge wakes you to retarget the slices stacked on it and start any slice it unblocked.
-3. When every slice is merged, or finished with no commits, `$SHEPHERD fleet lead verifying`: fetch the target branch and check the proposal's **Idea** and each slice's acceptance table against it. For a gap that needs code, add a slice (step 3, re-plan), set `dispatching`, and go back to step 2. Otherwise list any gap as an open item, then `$SHEPHERD fleet lead done` and say so. Never merge.
+3. When every slice is merged, or finished with no commits, `$SHEPHERD fleet lead verifying`: fetch the target branch and check the proposal's **Idea** and each slice's acceptance table against it. If `$SHEPHERD verify-skills` lists app skills there, drive each feature the **Idea** names with them on the fetched target, and list each failure as a gap. For a gap that needs code, add a slice (step 3, re-plan), set `dispatching`, and go back to step 2. Otherwise list any gap as an open item, then `$SHEPHERD fleet lead done` and say so. Never merge.
 
 ## Never
 
