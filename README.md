@@ -83,7 +83,7 @@ Each generated skill ships a `verify.json` beside its `SKILL.md`: `kind` (`app` 
 | `skills/propose` | Checks whether an idea is possible, writes a verdict, options, and slices to `docs/proposals/`. Never implements. |
 | `skills/lead` | Coordinates a goal: proposes slices, runs them in parallel through the fleet commands, settles their questions, reports the merge queue. Never implements or merges. |
 | `lib/fleet.sh` | `shepherd.sh fleet`: starts a background session per ready slice in its own worktree (or prepares it for an app session), tracks status from `claude agents`, shepherd state, and `gh`, and wakes the lead on changes. Runs every `claude` call. No model calls. |
-| `skills/verify` | Writes a project-local verify skill that drives the real app (`app`) or formally checks one property (`formal`), proves it once, and keeps it in line with the code (`maintain`). Never edits product code. |
+| `skills/verify` | Writes a project-local verify skill that drives the real app (`app`) or formally checks one property (`formal`), proves it once, and keeps it in line with the code (`maintain`). Never edits product code in your work tree. |
 | `skills/followup` | Parks a verified, out-of-scope side issue as a GitHub issue or Jira draft, after your yes. Never widens the current change. |
 | `hooks/diagnose-guard.sh` | While a diagnosis or a proposal is active, blocks edits outside the write-up and scratch dir, and git commands that change state. |
 | `agents/reviewer` | A fresh reviewer with only `Read`, `Grep`, and `Glob`. It reads a review bundle and the target branch's rules, then returns findings or `current at <sha>`. |

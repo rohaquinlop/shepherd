@@ -37,7 +37,7 @@ Read the skill and its `verify.json`. `"kind"` picks the pass below. A skill wit
 
 ## Edit scope
 
-Edit only the verify skill's own folder (its `SKILL.md`, `verify.json`, feature map, helper scripts) and the verification it owns (models, harnesses, property files). Never edit product code. A behavior the skill describes that the app no longer has is either drift (fix the skill) or a product bug (report it; do not hide it in the skill).
+Edit only the verify skill's own folder (its `SKILL.md`, `verify.json`, feature map, helper scripts) and the verification it owns (models, harnesses, property files). Never edit product code; a scratch break goes in a throwaway worktree, as the shared rules in `SKILL.md` say. A behavior the skill describes that the app no longer has is either drift (fix the skill) or a product bug (report it; do not hide it in the skill).
 
 ## App pass
 
@@ -87,7 +87,7 @@ Steps:
    - **Promise may be broken:** the code changed and nothing says the promise did. A failure that follows is a bug candidate.
 4. **Update from the code, not from the result.** Change the model or harness so each changed part points again to code a reviewer can open, one indivisible step to one step. Write the update before you rerun, never shaped by what makes it pass. Change a property only for a promise that changed on purpose, and write down the old wording, the new wording, and the evidence. Keep the bounds unless the change makes them wrong; if you reduce one, say so.
 5. **Rerun and judge each result.**
-   - **Pass:** break the new code the way the property guards against (remove a new check, reorder a new step), confirm the check catches it, then drop the break.
+   - **Pass:** break the new code the way the property guards against (remove a new check, reorder a new step), confirm the check catches it, then remove the worktree that holds the break.
    - **Fail:** replay the counterexample against the real code, step by step. A step the code cannot take means the verification is wrong: fix it and say what was wrong. If every step can happen, it is a bug: name the commit that introduced it, tell the counterexample as steps in the code's words, and state the harm in one sentence. A cheap reproduction against the real code is evidence for the report; do not commit it to product code.
 6. **Update the skill:** coverage, `"covers"`, commands, bounds, assumptions. Set `"synced_at"` to the commit you checked. Do not move it for a `blocked` check, and say so. Then follow the skill once as the next agent would, so you know its steps still run.
 

@@ -39,7 +39,7 @@ Answer these from the code. Ask the user only what you cannot observe.
 - **Observe:** what evidence can you capture? Screenshots, terminal transcripts, response bodies, logs, exit codes, database state.
 - **Isolate:** can two instances run side by side (ports, data dirs, profiles)? If not, the generated skill says so and marks the instance as shared. Refusing to drive a shared instance twice is better than corrupting the user's session.
 
-If the checkout does not build or start as it is, fix that first or report it precisely. A skill written against a broken base teaches wrong steps. When a missing asset that does not matter blocks startup (a static dir the API never serves, a sample config), the generated skill may create it, marked as verification scaffolding, and remove it in cleanup.
+If the checkout does not build or start as it is, fix that first or report it precisely. A skill written against a broken base teaches wrong steps. When a missing asset that does not matter blocks startup (a static dir the API never serves, a sample config), the generated skill may create it at run time as an untracked file, marked as verification scaffolding, and remove it in cleanup. Scaffolding is never a change to tracked product files.
 
 ## 2. Write the skill
 

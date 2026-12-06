@@ -15,8 +15,8 @@ for f in app.md formal.md maintain.md; do
 done
 ok "no .cursor/ path" '[[ -d "$DIR" ]] && ! grep -rqF ".cursor/" "$DIR"'
 ok "no /statechart reference" '[[ -d "$DIR" ]] && ! grep -rqF "/statechart" "$DIR"'
-ok "generated skills must not set disable-model-invocation" 'grep -q "disable-model-invocation" "$SK" && grep "disable-model-invocation" "$SK" | grep -qiE "never|not|no "'
-ok "generated skills are committed before fleet use" 'grep -i "commit" "$SK" | grep -qi "fleet"'
+ok "generated skills must not set disable-model-invocation" 'grep -qF "Never set \`disable-model-invocation\` in a generated skill" "$SK"'
+ok "generated skills are committed before fleet use" 'grep -i "fleet slice" "$SK" | grep -i "only after it is committed" | grep -qi "base"'
 for k in kind run covers synced_at; do
   ok "verify.json documents $k" 'grep -qF "\"$k\"" "$SK"'
 done

@@ -65,7 +65,7 @@ Put the property, the harm, the bounds, and the assumptions in the skill body. I
 
 ## 5. Prove it
 
-Follow the generated skill once, as the next agent would, on a scratch change that breaks the property in the real code. It must catch the break. Then drop the scratch change and confirm that the check is back where it started: passing, or failing only on the findings you will report. If the skill misses the break or a step does not run, fix the skill or the verification, not the scratch change.
+Follow the generated skill once, as the next agent would, on a scratch change that breaks the property in the real code, made in a throwaway worktree as the shared rules in `SKILL.md` say. It must catch the break. Then remove that worktree and confirm, in the user's work tree, that the check is back where it started: passing, or failing only on the findings you will report. If the skill misses the break or a step does not run, fix the skill or the verification, not the scratch change.
 
 ## 6. Hand off
 
