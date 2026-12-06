@@ -52,6 +52,8 @@ Loop:
 
 Call an assumption confirmed only with evidence. Say what each check covers and what it does not.
 
+A project verify skill that `$SHEPHERD verify-skills` lists for the code an assumption is about is a valid check: run it with its evidence in the scratch dir only.
+
 ## 5. Verdict
 
 - **Feasible**: every assumption the recommendation needs is confirmed.

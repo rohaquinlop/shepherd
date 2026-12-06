@@ -64,7 +64,7 @@ Rules for every claim:
 
 ## 5. Prove it
 
-When a cause is confirmed, try to reproduce it on the current code: a failing test or a script in the scratch dir, with its output in the write-up. The fix session turns that into the regression test.
+When a cause is confirmed, try to reproduce it on the current code: a failing test or a script in the scratch dir, with its output in the write-up. The fix session turns that into the regression test. A drive of a project verify skill that `$SHEPHERD verify-skills` lists, or a formal check's counterexample, is also a valid reproduction: record its command and output.
 
 ## 6. Scope
 
