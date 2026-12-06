@@ -34,3 +34,9 @@
 | Code | Relation | In scope |
 |------|----------|----------|
 | <file:symbol> | <caller, sibling, duplicate, helper> | <yes or no, and why> |
+
+## Safety fact
+<!-- The one fact this change is safe because of. Write `unproven` if it is not proven. -->
+- **Fact:** <one line, or `unproven`>
+- **Level:** <1 said so | 2 `file:line` | 3 walked the failure | 4 ran code | 5 reproduced in the app>
+- **Proof:** <the command and its output, or why level 4 cannot be reached>
