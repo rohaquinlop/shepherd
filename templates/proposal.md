@@ -25,6 +25,14 @@
 |---|---|---|---|
 | <`file:symbol`> | <changed, caller, sibling, duplicate, test, config> | <what must change or stay consistent> | <yes | no, and why> |
 
+### Safety fact
+
+<!-- The one fact the idea is safe because of. Write `unproven` if it is not proven.
+     Adapted from pstack `blast-radius` (https://github.com/cursor/plugins/tree/main/pstack), MIT, Copyright (c) 2026 Lauren Tan. -->
+- **Fact:** <one line, or `unproven`>
+- **Level:** <1 said so | 2 `file:line` | 3 walked the failure | 4 ran code | 5 reproduced in the app>
+- **Proof:** <the command and its output, or why level 4 cannot be reached>
+
 ## Assumptions
 
 | # | Assumption | Status | Settled by |
