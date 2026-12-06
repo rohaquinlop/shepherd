@@ -117,9 +117,11 @@ ok "post-PR budget from config" '[[ "$(sh get max_reviews)" == 2 ]]'
 ok "skill: opus only in escalation" '[[ "$(grep -ci opus "$REPO/skills/run/SKILL.md")" == 1 ]] && grep -i opus "$REPO/skills/run/SKILL.md" | grep -q "only way"'
 SK="$REPO/skills/run/SKILL.md"
 ok "skill: smaller than 21460 bytes" '(( $(wc -c <"$SK") < 21460 ))'
-for f in plan-review.md exempt.md hosted-review.md; do
+for f in plan-review.md exempt.md hosted-review.md sources.md verify-skills.md; do
   ok "skill: names and ships $f" 'grep -q "\`$f\`" "$SK" && [[ -s "$REPO/skills/run/$f" ]]'
 done
+ok "reviewer: rubric names verify-skill evidence" 'grep -q "verify skill" "$REPO/agents/reviewer.md" && grep -q "evidence" "$REPO/agents/reviewer.md"'
+ok "verify-skills: committed before a fleet slice uses it" 'grep -q "must be committed" "$REPO/skills/run/verify-skills.md" && grep -q "fleet slice" "$REPO/skills/run/verify-skills.md"'
 ok "skill: CI watch output goes to /dev/null" 'grep -qF "gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>" "$SK"'
 ok "skill: fleet slice never uses the question tool" 'sed -n "/^## Interrupts/,/^## Never/p" "$SK" | grep -q "fleet self. succeeds), never use the question tool"'
 ok "policy-base left no worktree" '[[ $(git -C "$R" worktree list | wc -l) -eq 1 ]]'
