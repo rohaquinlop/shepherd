@@ -40,6 +40,8 @@ ok "passes on base: worktree removed" '[[ $(worktrees) -eq 1 ]]'
 # 3. setup errors exit 2
 sh prove-fails bash tests/new_test.sh 2>/dev/null; rc=$?
 ok "missing -- exits 2" '[[ $rc -eq 2 ]]'
+sh prove-fails -- no_such_command_xyz 2>/dev/null; rc=$?
+ok "command not found exits 2, no decision" '[[ $rc -eq 2 && $(worktrees) -eq 1 ]] && ! grep -q no_such_command_xyz "$decisions"'
 rm "$T/r/tests/always_test.sh"
 gitc switch -q -c feat/empty main
 sh init >/dev/null

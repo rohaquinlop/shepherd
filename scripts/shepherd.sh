@@ -792,6 +792,10 @@ cmd_prove_fails() {
   done <<<"$files"
   (cd "$tmp/base" && "$@") >"$tmp/out" 2>&1
   rc=$?
+  if (( rc == 126 || rc == 127 )); then
+    tail -n 20 "$tmp/out" >&2
+    prove_die "could not run the command (exit $rc): $*"
+  fi
   cmd=$(printf '%q ' "$@")
   if (( rc == 0 )); then verdict="passes without the change, so it proves nothing"; else verdict="fails without the change"; fi
   tail_out=$(tail -n 20 "$tmp/out")
