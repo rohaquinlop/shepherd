@@ -50,7 +50,8 @@ candidate working tree.
 7. Shortcuts: a local patch that leaves a sibling doing the same job inconsistent, duplicates an
    existing helper instead of using or sharing it, or breaks a repo rule to keep the diff small.
    Read the brief's impact rows and check each in-scope row is handled. Name the sibling or helper
-   under `POLICY_BASE` with its path.
+   under `POLICY_BASE` with its path. Check the brief's safety fact: its level is 4 (ran code) or
+   higher, or the brief says why it cannot be.
 
 If a high-level problem may invalidate lower-level work, report it first and stop there.
 
