@@ -13,7 +13,7 @@ for s in propose diagnose lead; do
 done
 
 ok "sources.md: a #slice-N source reads the trimmed source.md" 'has "$REPO/skills/run/sources.md" "With an anchor, read the \`source.md\` it prints, not the whole proposal."'
-ok "run stage 1: proposal slice checks the settled impact rows" 'has "$REPO/skills/run/SKILL.md" "For a \`#slice-N\` proposal source, check each in-scope row of its impact map"'
+ok "run stage 1: proposal slice checks the settled impact rows" 'has "$REPO/skills/run/SKILL.md" "For a \`#slice-N\` proposal source, check each impact map row marked in scope for this slice"'
 ok "run stage 1: other sources keep the full impact check" 'has "$REPO/skills/run/SKILL.md" "For any other source, find and read"'
 
 echo "passed $pass, failed $fail"
