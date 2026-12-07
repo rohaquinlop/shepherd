@@ -28,7 +28,7 @@
 #   wait-review [--timeout SECONDS]    block until a new PR review or comment lands
 #   wait-merge [--timeout SECONDS]     block until the PR is merged (exit 0) or closed (exit 4)
 #   wait-ci [--timeout SECONDS]        block until the PR's checks exist and finish: exit 0 green, 1 red
-#                                      (prints only failing or cancelled checks), 3 timeout
+#                                      (prints only failing or cancelled checks), 2 gh error, 3 timeout
 #   after-merge                        once merged: fetch, switch to the target branch, fast-forward
 #   prove-fails -- TEST COMMAND        run the command on the merge base with only the branch's changed
 #                                      test files copied in; exit 0 if it fails there, 1 if it passes
@@ -734,19 +734,25 @@ cmd_wait_merge() {
   exit 3
 }
 
+# Stores the PR's checks as JSON in the variable named $2; succeeds once
+# checks exist and none is pending. gh reports "no checks" as an error.
 ci_settled() {
-  checks=$(gh pr checks "$1" --json name,bucket,link 2>/dev/null)
-  jq -e 'length > 0 and all(.[]; .bucket != "pending")' <<<"${checks:-[]}" >/dev/null 2>&1
+  local out
+  out=$(gh pr checks "$1" --json name,bucket,link 2>&1)
+  [[ "$out" == *"no checks reported"* ]] && out="[]"
+  jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "shepherd: gh pr checks failed: $out" >&2; exit 2; }
+  printf -v "$2" '%s' "$out"
+  jq -e 'length > 0 and all(.[]; .bucket != "pending")' <<<"$out" >/dev/null
 }
 
 cmd_wait_ci() {
   require_active
-  local timeout=1800 pr checks=""
+  local timeout=1800 pr checks="[]"
   [[ "$1" == "--timeout" ]] && timeout="$2"
   pr=$(shepherd_get pr)
   [[ -n "$pr" ]] || die "no PR recorded"
-  if ! fleet_poll "$timeout" ci_settled "$pr"; then
-    if [[ -z "$checks" ]]; then
+  if ! fleet_poll "$timeout" ci_settled "$pr" checks; then
+    if jq -e 'length == 0' <<<"$checks" >/dev/null; then
       echo "no checks registered on PR #$pr after ${timeout}s"
     else
       echo "checks still pending on PR #$pr after ${timeout}s"

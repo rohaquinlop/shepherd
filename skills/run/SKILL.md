@@ -226,6 +226,7 @@ the review needs a new review or an exemption.
 - Green (exit 0) → stage 6.
 - Timeout (exit 3) → if it says no checks are registered, the repo runs no CI on this PR: record
   it and go to stage 6. If checks are still pending, run `wait-ci` again.
+- gh error (exit 2) → read the error. Missing access → interrupt; otherwise run `wait-ci` again.
 - Red (exit 1) → read the failing job's log. If the failure is yours, fix it (stage 2), run
   `$SHEPHERD review-round --reason "CI round on PR #<N>"` (if it refuses, stay in the current
   round), then the review gate or an exemption, then push again. If it is a known flake or already

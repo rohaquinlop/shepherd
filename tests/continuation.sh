@@ -17,7 +17,12 @@ mkdir "$T/bin"
 cat >"$T/bin/gh" <<STUB
 #!/bin/sh
 if [ "\$2" = checks ]; then
-  f=\$(ls "$T/ci" | head -n1); [ -s "$T/ci/\$f" ] && cat "$T/ci/\$f"; s=\$?
+  f=\$(ls "$T/ci" | head -n1); s=0
+  case "\$(cat "$T/ci/\$f")" in
+    "") echo "no checks reported on the 'x' branch" >&2; s=1 ;;
+    ERR) echo "HTTP 401: Bad credentials" >&2; s=1 ;;
+    *) cat "$T/ci/\$f" ;;
+  esac
   [ "\$(ls "$T/ci" | wc -l)" -gt 1 ] && rm "$T/ci/\$f"; exit \$s
 fi
 cat "$T/pr-state"
@@ -48,7 +53,10 @@ ci_seq "[$(ci a pass),$(ci b fail),$(ci c cancel),$(ci d skipping)]"
 wait_ci --timeout 0 >"$T/out"; ok "wait-ci: red exits 1" '[[ $? -eq 1 ]]'
 ok "wait-ci: prints only failing and cancelled checks" 'grep -q "https://ci/b" "$T/out" && grep -q "https://ci/c" "$T/out" && ! grep -qE "ci/a|ci/d" "$T/out"'
 ci_seq ""; wait_ci --timeout 0 >"$T/out"; ok "wait-ci: no checks past timeout exits 3" '[[ $? -eq 3 ]] && grep -q "no checks registered" "$T/out"'
+ci_seq "[]"; wait_ci --timeout 0 >"$T/out"; ok "wait-ci: an empty check list past timeout says no checks" '[[ $? -eq 3 ]] && grep -q "no checks registered" "$T/out"'
 ci_seq "[$(ci t pending)]"; wait_ci --timeout 0 >"$T/out"; ok "wait-ci: pending past timeout exits 3" '[[ $? -eq 3 ]] && grep -q "still pending" "$T/out"'
+ci_seq ERR; wait_ci --timeout 5 >"$T/out" 2>&1
+ok "wait-ci: a gh error exits 2 with the error, not as no checks" '[[ $? -eq 2 ]] && grep -q "Bad credentials" "$T/out" && ! grep -q "no checks registered" "$T/out"'
 
 # 2. waiting_merge lets the turn end; an active phase does not
 stop() { jq -n --arg d "$T/r" '{cwd:$d}' | bash "$HOOKS/stop.sh"; }
