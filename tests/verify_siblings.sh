@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # propose, diagnose, and lead each point at project verify skills through `verify-skills`.
-# The run skill reads a proposal slice through the trimmed source.md and its settled impact rows.
 # usage: bash tests/verify_siblings.sh [shepherd checkout]   (default: this checkout)
 set -u
 REPO="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"

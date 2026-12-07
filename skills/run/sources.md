@@ -12,10 +12,10 @@ Parse the argument:
   an anchor, read it. With `#slice-N`, do not read the proposal itself: before `init`, read only
   its verdict line and the slice's **Depends on** line (`grep -m1 '^- \*\*Verdict:\*\*' <path>`;
   `grep -A2 '^### slice-N:' <path>`), and after `init` read the trimmed `source.md` (see the
-  end of this item). Its verdict must be `feasible` or `feasible with conditions`;
-  otherwise stop and report the verdict. With `#slice-N`, the source is the `### slice-N:`
-  section plus the proposal's rules, impact map, decisions, and recommendation. If
-  `$SHEPHERD fleet self` succeeds, this worktree is
+  end of this item).
+  Its verdict must be `feasible` or `feasible with conditions`; otherwise stop and report the
+  verdict. With `#slice-N`, the source is the `### slice-N:` section plus the proposal's rules,
+  impact map, decisions, and recommendation. If `$SHEPHERD fleet self` succeeds, this worktree is
   a fleet slice. While `gate` is `closed`, end the turn on a background `$SHEPHERD fleet gate`.
   The fleet checked its dependencies, and its `base` (a dependency's
   branch for a stacked slice, else the target branch) goes to `init --target`, so reviews and the
