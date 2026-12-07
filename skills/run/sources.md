@@ -8,10 +8,11 @@ Parse the argument:
   reproduction, fix direction, and acceptance criteria are the starting brief. If its status is
   not `root cause confirmed`, the study stage must confirm the cause first. Copy it to
   `source.md`, and use the ticket it names, if any, as `--issue` or `--jira`.
-- Proposal write-up (a path under `docs/proposals/`, optionally ending in `#slice-N`) → read it.
-  With `#slice-N`, do not read the proposal itself: before `init`, read only its verdict line
-  (`grep -m1 '^- \*\*Verdict:\*\*' <path>`), and after `init` read the trimmed `source.md`
-  (see the end of this item). Its verdict must be `feasible` or `feasible with conditions`;
+- Proposal write-up (a path under `docs/proposals/`, optionally ending in `#slice-N`) → without
+  an anchor, read it. With `#slice-N`, do not read the proposal itself: before `init`, read only
+  its verdict line and the slice's **Depends on** line (`grep -m1 '^- \*\*Verdict:\*\*' <path>`;
+  `grep -A2 '^### slice-N:' <path>`), and after `init` read the trimmed `source.md` (see the
+  end of this item). Its verdict must be `feasible` or `feasible with conditions`;
   otherwise stop and report the verdict. With `#slice-N`, the source is the `### slice-N:`
   section plus the proposal's rules, impact map, decisions, and recommendation. If
   `$SHEPHERD fleet self` succeeds, this worktree is
