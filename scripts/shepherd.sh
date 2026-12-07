@@ -42,8 +42,8 @@
 #   fleet status [--json] | wait [--timeout S] | next | answer N FILE | base N BRANCH | stop
 #         | logs N [--tail N] | attach N | bind N REF
 #                                      | lead PHASE; with several fleets, add --fleet SLUG after the subcommand
-#                                      wait runs next when a slice turns ready or merged, and exits only
-#                                      when the lead must act
+#                                      wait runs next when a slice turns ready or merged, and exits
+#                                      when the lead must act or on timeout
 #   fleet gate [--timeout S]           in a slice worktree: wait until its gate opens (exit 0), or 3 on timeout
 #   fleet self                         this worktree's slice: slug, slice, base, target, gate
 
