@@ -27,6 +27,8 @@
 #   reply COMMENT_ID FILE | resolve THREAD_ID
 #   wait-review [--timeout SECONDS]    block until a new PR review or comment lands
 #   wait-merge [--timeout SECONDS]     block until the PR is merged (exit 0) or closed (exit 4)
+#   wait-ci [--timeout SECONDS]        block until the PR's checks exist and finish: exit 0 green, 1 red
+#                                      (prints only failing or cancelled checks), 3 timeout
 #   after-merge                        once merged: fetch, switch to the target branch, fast-forward
 #   prove-fails -- TEST COMMAND        run the command on the merge base with only the branch's changed
 #                                      test files copied in; exit 0 if it fails there, 1 if it passes
@@ -732,6 +734,33 @@ cmd_wait_merge() {
   exit 3
 }
 
+ci_settled() {
+  checks=$(gh pr checks "$1" --json name,bucket,link 2>/dev/null)
+  jq -e 'length > 0 and all(.[]; .bucket != "pending")' <<<"${checks:-[]}" >/dev/null 2>&1
+}
+
+cmd_wait_ci() {
+  require_active
+  local timeout=1800 pr checks=""
+  [[ "$1" == "--timeout" ]] && timeout="$2"
+  pr=$(shepherd_get pr)
+  [[ -n "$pr" ]] || die "no PR recorded"
+  if ! fleet_poll "$timeout" ci_settled "$pr"; then
+    if [[ -z "$checks" ]]; then
+      echo "no checks registered on PR #$pr after ${timeout}s"
+    else
+      echo "checks still pending on PR #$pr after ${timeout}s"
+    fi
+    exit 3
+  fi
+  if jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"$checks" >/dev/null; then
+    echo "CI failed on PR #$pr:"
+    jq -r '.[] | select(.bucket == "fail" or .bucket == "cancel") | [.bucket, .name, .link] | @tsv' <<<"$checks"
+    exit 1
+  fi
+  echo "CI green on PR #$pr"
+}
+
 # The target branch can be checked out in one worktree only, so a linked
 # worktree (a fleet slice) whose target is checked out elsewhere stays put.
 cmd_after_merge() {
@@ -908,6 +937,7 @@ case "$sub" in
   resolve) cmd_resolve "$@" ;;
   wait-review) cmd_wait_review "$@" ;;
   wait-merge) cmd_wait_merge "$@" ;;
+  wait-ci) cmd_wait_ci "$@" ;;
   after-merge) cmd_after_merge ;;
   prove-fails) cmd_prove_fails "$@" ;;
   source-commit) cmd_source_commit "$@" ;;
