@@ -9,10 +9,12 @@ Parse the argument:
   not `root cause confirmed`, the study stage must confirm the cause first. Copy it to
   `source.md`, and use the ticket it names, if any, as `--issue` or `--jira`.
 - Proposal write-up (a path under `docs/proposals/`, optionally ending in `#slice-N`) → read it.
-  With `#slice-N`, do not read the proposal itself: read the trimmed `source.md` written after
-  `init` (see the end of this item) and check the verdict there. Its verdict must be `feasible`
-  or `feasible with conditions`; otherwise stop and report the verdict. With `#slice-N`, the source is the `### slice-N:` section plus the proposal's rules,
-  impact map, decisions, and recommendation. If `$SHEPHERD fleet self` succeeds, this worktree is
+  With `#slice-N`, do not read the proposal itself: before `init`, read only its verdict line
+  (`grep -m1 '^- \*\*Verdict:\*\*' <path>`), and after `init` read the trimmed `source.md`
+  (see the end of this item). Its verdict must be `feasible` or `feasible with conditions`;
+  otherwise stop and report the verdict. With `#slice-N`, the source is the `### slice-N:`
+  section plus the proposal's rules, impact map, decisions, and recommendation. If
+  `$SHEPHERD fleet self` succeeds, this worktree is
   a fleet slice. While `gate` is `closed`, end the turn on a background `$SHEPHERD fleet gate`.
   The fleet checked its dependencies, and its `base` (a dependency's
   branch for a stacked slice, else the target branch) goes to `init --target`, so reviews and the
