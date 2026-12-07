@@ -379,15 +379,39 @@ fleet_poll() {
 }
 
 fleet_snapshot() {
-  local rows
-  rows=$(fleet_rows "$1") || exit 1
-  jq -c 'map({slice, category, phase, pr, question}) | sort_by(.slice)' <<<"$rows"
+  jq -c 'map({slice, category, phase, pr, question}) | sort_by(.slice)' <<<"$1"
 }
 
-# Prints the changes that need the lead since `seen` (set by fleet_wait).
+# True when a slice the lead must retarget (input or ready) sits on the branch
+# of a merged slice.
+fleet_stacked() {
+  jq -e '[.[] | select(.category == "merged") | .branch] as $m
+    | any(.[]; (.category == "input" or .category == "ready") and (.base as $b | any($m[]; . == $b)))' <<<"$1" >/dev/null
+}
+
+# True when the changes need no judgment: every one is a move to ready or
+# merged, no slice is stacked on a merged branch, `fleet next` printed no app
+# start line, and the fleet did not just become all ready, merged, or
+# finished, nor all landed.
+fleet_mechanical() {
+  local changed="$1" rows="$2" old="$3" out="$4"
+  ! grep -Evq ' -> (ready|merged)/' <<<"$changed" || return 1
+  ! fleet_stacked "$rows" || return 1
+  [[ "$out" != *$'\t'* ]] || return 1
+  jq -en --argjson a "$old" --argjson b "$rows" '
+    def done: length > 0 and all(.[]; .category == "ready" or .category == "merged" or .category == "finished");
+    ($b | done) as $now
+    | ($now and ($a | done | not)) or ($b | all(.[]; .category == "merged" or (.category == "finished" and .commits == 0)))
+    | not' >/dev/null
+}
+
+# Prints the changes that need the lead since `seen` (set by fleet_wait). A
+# move to ready or merged runs `fleet next` here and prints what it started;
+# it wakes the lead only when fleet_mechanical says it needs judgment.
 fleet_changed() {
-  local record="$1" now_rows changed
-  now_rows=$(fleet_snapshot "$record") || exit 1
+  local record="$1" rows now_rows changed old="$seen" out=""
+  rows=$(fleet_rows "$record") || exit 1
+  now_rows=$(fleet_snapshot "$rows")
   [[ "$now_rows" != "$seen" ]] || return 1
   # Only a category change, or a new question while input, needs the lead;
   # a phase or PR change inside a category is recorded but stays quiet.
@@ -402,7 +426,16 @@ fleet_changed() {
   # gated; those do not wake it.
   changed=$(grep -Ev '^slice-[0-9]+: (new|pending|gated|input|ready)/[^ ]* -> (running|pending|gated)/' <<<"$changed")
   [[ -n "$changed" ]] || return 1
+  if grep -Eq ' -> (ready|merged)/' <<<"$changed" && ! fleet_stacked "$rows"; then
+    out=$(fleet_next "$record") || exit 1
+    out=$(grep -vx 'nothing to dispatch' <<<"$out")
+  fi
+  if fleet_mechanical "$changed" "$rows" "$old" "$out"; then
+    [[ -z "$out" ]] || echo "$out"
+    return 1
+  fi
   echo "$changed"
+  [[ -z "$out" ]] || echo "$out"
 }
 
 # Compares against the snapshot the last wait saw (`.seen` in the record), so a
