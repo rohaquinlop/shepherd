@@ -220,8 +220,8 @@ ok "logs and attach refuse an external slice" '! sh "$E" fleet logs 1 2>/dev/nul
 ok "stop names external slices and runs no claude" '[[ "$(sh "$E" fleet stop | wc -l | xargs)" == 5 ]]'
 git -C "$(ewt 1)" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
 slice_done "$E"
-enext=$(sh "$E" fleet wait --timeout 0 | head -1)
-ok "wait opens a stacked gated slice on its dependency and prints no start line" '[[ "$enext" == "opened slice-2 on fleet/plan/slice-1" && "$(git -C "$(ewt 2)" rev-parse HEAD)" == "$(git -C "$(ewt 1)" rev-parse HEAD)" && "$(gates "$E")" == "open open closed open closed" ]]'
+enext=$(sh "$E" fleet next)
+ok "next opens a stacked gated slice on its dependency and prints no start line" '[[ "$enext" == "opened slice-2 on fleet/plan/slice-1" && "$(git -C "$(ewt 2)" rev-parse HEAD)" == "$(git -C "$(ewt 1)" rev-parse HEAD)" && "$(gates "$E")" == "open open closed open closed" ]]'
 ok "an opened gate releases its session with the base" '[[ "$(gate_rc "$(ewt 2)")" == "gate open: base fleet/plan/slice-1 rc=0" ]]'
 ok "the lead opening a gate does not wake it" 'quiet "$E"'
 ok "both modes pick the same slices, next keeps app dispatch without the env" '[[ "$(picked "$E")" == "$(picked "$F")" && "$(picked "$F")" == *slice-1* && ! -e "$FAKE/forbidden.log" ]]'

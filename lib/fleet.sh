@@ -17,6 +17,7 @@
 # calls a model.
 
 FLEET_RANK='{"ready":0,"input":1,"finished":2,"stalled":3,"running":4,"gated":5,"pending":6,"merged":7}'
+FLEET_LANDED='def landed: .category == "merged" or (.category == "finished" and .commits == 0);'
 
 fleet_dir() { printf '%s/_fleet' "$(shepherd_common_base)"; }
 
@@ -135,8 +136,7 @@ fleet_rows() {
 # Base for a pending slice, or empty when it cannot start yet.
 fleet_base() {
   local rows="$1" n="$2" target="$3"
-  jq -r --argjson n "$n" --arg target "$target" '
-    def landed: .category == "merged" or (.category == "finished" and .commits == 0);
+  jq -r --argjson n "$n" --arg target "$target" "$FLEET_LANDED"'
     (map({key: (.slice | tostring), value: .}) | from_entries) as $by
     | $by[$n | tostring] as $s
     | [$s.depends[] | $by[tostring]] as $deps
@@ -398,10 +398,10 @@ fleet_mechanical() {
   ! grep -Evq ' -> (ready|merged)/' <<<"$changed" || return 1
   ! fleet_stacked "$rows" || return 1
   [[ "$out" != *$'\t'* ]] || return 1
-  jq -en --argjson a "$old" --argjson b "$rows" '
+  jq -en --argjson a "$old" --argjson b "$rows" "$FLEET_LANDED"'
     def done: length > 0 and all(.[]; .category == "ready" or .category == "merged" or .category == "finished");
     ($b | done) as $now
-    | ($now and ($a | done | not)) or ($b | all(.[]; .category == "merged" or (.category == "finished" and .commits == 0)))
+    | ($now and ($a | done | not)) or ($b | all(.[]; landed))
     | not' >/dev/null
 }
 
