@@ -27,6 +27,7 @@ bundle [--plan] [--verified TEXT] [--findings FILE]
 clear --reviewed | --remediated --reason TEXT | --exempt CLASS --reason TEXT
 threads | reply COMMENT_ID FILE | resolve THREAD_ID
 wait-review [--timeout SECONDS]
+wait-ci [--timeout SECONDS]
 wait-merge [--timeout SECONDS] | after-merge
 source-commit FILE
 ```
@@ -216,15 +217,16 @@ the review needs a new review or an exemption.
    key, `{summary}` a short summary), else the repo's title convention. Link the source: `Closes #N`
    for a GitHub issue, the story URL for Jira. Summarize what changed and how you verified it. Then
    `$SHEPHERD set pr:=<number>`.
-3. `$SHEPHERD set phase=waiting_ci`, then start
-   `gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>` **as a background
-   command**, so only the final checks table reaches the session. End the turn; the command exiting
-   wakes you. Do not poll.
+3. `$SHEPHERD set phase=waiting_ci`, then run `$SHEPHERD wait-ci` **as a background command**.
+   It waits until the PR has checks and they finish, and prints only the failing ones. End the
+   turn; the command exiting wakes you. Do not poll.
 
 ## 5. CI
 
-- Green → stage 6.
-- Red → read the failing job's log. If the failure is yours, fix it (stage 2), run
+- Green (exit 0) → stage 6.
+- Timeout (exit 3) → if it says no checks are registered, the repo runs no CI on this PR: record
+  it and go to stage 6. If checks are still pending, run `wait-ci` again.
+- Red (exit 1) → read the failing job's log. If the failure is yours, fix it (stage 2), run
   `$SHEPHERD review-round --reason "CI round on PR #<N>"` (if it refuses, stay in the current
   round), then the review gate or an exemption, then push again. If it is a known flake or already
   fails on the target branch, prove it (same failure on the target branch, or a rerun passes),

@@ -102,7 +102,7 @@ The hooks do nothing on branches without shepherd state (except the Stop and Ses
 - At most 3 pre-push reviews per round (1 per round once the PR exists), plus one verify call that checks fixes to the last round's findings, and at most 2 plan design reviews for a complex task. The first runs on Haiku, and so does every call once the PR exists, every call in a later round, and every verify call. Later calls in round 1 before the PR, and plan call 2, run on Sonnet. A call runs on Opus only when the previous call returned a `DECISION:` or a scope, public API, or design finding (`review-start --escalate`); `review-start` prints the model and records it in `decisions.md`.
 - A new round starts with each comment or CI fix round on the PR, or when you ask shepherd to re-run reviews (`shepherd.sh review-round --user --reason "..."`).
 - Small deltas such as formatter output, test-only fixes, and clean merges skip re-review.
-- CI and hosted review are waited on by background commands, not by polling turns.
+- CI and hosted review are waited on by background commands (`shepherd.sh wait-ci`, `wait-review`), not by polling turns. `wait-ci` prints only failing checks.
 
 ## When it interrupts you
 

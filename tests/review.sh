@@ -122,7 +122,7 @@ for f in plan-review.md exempt.md hosted-review.md sources.md verify-skills.md; 
 done
 ok "reviewer: rubric names verify-skill evidence" 'grep -q "result and evidence present" "$REPO/agents/reviewer.md"'
 ok "verify-skills: committed before a fleet slice uses it" 'grep -q "must be committed" "$REPO/skills/run/verify-skills.md" && grep -q "fleet slice" "$REPO/skills/run/verify-skills.md"'
-ok "skill: CI watch output goes to /dev/null" 'grep -qF "gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>" "$SK"'
+ok "skill: CI wait is wait-ci, not gh pr checks --watch" 'grep -qF "\$SHEPHERD wait-ci\` **as a background command**" "$SK" && ! grep -q "gh pr checks" "$SK"'
 ok "skill: fleet slice never uses the question tool" 'sed -n "/^## Interrupts/,/^## Never/p" "$SK" | grep -q "fleet self. succeeds), never use the question tool"'
 ok "policy-base left no worktree" '[[ $(git -C "$R" worktree list | wc -l) -eq 1 ]]'
 git -C "$R" switch -q -c feat/y; sh init --pr 9 >/dev/null 2>&1
