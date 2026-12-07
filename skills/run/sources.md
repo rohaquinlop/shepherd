@@ -8,7 +8,11 @@ Parse the argument:
   reproduction, fix direction, and acceptance criteria are the starting brief. If its status is
   not `root cause confirmed`, the study stage must confirm the cause first. Copy it to
   `source.md`, and use the ticket it names, if any, as `--issue` or `--jira`.
-- Proposal write-up (a path under `docs/proposals/`, optionally ending in `#slice-N`) → read it.
+- Proposal write-up (a path under `docs/proposals/`, optionally ending in `#slice-N`) → without
+  an anchor, read it. With `#slice-N`, do not read the proposal itself: before `init`, read only
+  its verdict line and the slice's **Depends on** line (`grep -m1 '^- \*\*Verdict:\*\*' <path>`;
+  `grep -A2 '^### slice-N:' <path>`), and after `init` read the trimmed `source.md` (see the
+  end of this item).
   Its verdict must be `feasible` or `feasible with conditions`; otherwise stop and report the
   verdict. With `#slice-N`, the source is the `### slice-N:` section plus the proposal's rules,
   impact map, decisions, and recommendation. If `$SHEPHERD fleet self` succeeds, this worktree is
@@ -19,9 +23,10 @@ Parse the argument:
   and pass on the target branch), else stop and name the missing slice. Without an anchor, the
   source is every slice. Its acceptance criteria are the starting brief, and its decisions are
   settled: record them with `$SHEPHERD decision` instead of asking again. After `init`, write
-  `source.md` with `$SHEPHERD source <path>[#slice-N]` (with an anchor it keeps only that slice
-  and the rules, impact map, decisions, and recommendation), and use the ticket it names, if
-  any, as `--issue` or `--jira`.
+  `source.md` with `$SHEPHERD source <path>[#slice-N]` (with an anchor it keeps only the verdict,
+  that slice, and the rules, impact map, decisions, and recommendation). With an anchor, read the
+  `source.md` it prints, not the whole proposal. Use the ticket it names, if any, as `--issue`
+  or `--jira`.
 - GitHub issue (a number, `#N`, or a github.com issue URL) →
   `gh issue view <N> --json title,body,comments,labels,state`
 - GitHub PR → `gh pr view <N> --json title,body,headRefName,comments,reviews`, check out its
