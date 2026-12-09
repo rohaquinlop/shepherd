@@ -92,11 +92,13 @@ ok "context diff capped" 'grep -q "context only" "$b" && grep -q "context diff c
 sh policy-base remove
 
 # 3. reviewer model: Opus only after an escalation
+sh set max_reviews:=5 >/dev/null
 ok "escalate refused on call 1" '! sh review-start --escalate x >/dev/null 2>&1 && [[ "$(sh get reviews)" == 0 ]]'
 ok "call 1 default" '[[ "$(model)" == default ]]'
 ok "call 2 sonnet" '[[ "$(model)" == sonnet ]]'
 ok "call 3 opus after escalate" '[[ "$(model --escalate "DECISION: api shape")" == opus ]]'
 ok "escalation recorded" 'grep -q "model opus" "$(sh dir)/decisions.md" && grep -q "escalated: DECISION: api shape" "$(sh dir)/decisions.md"'
+sh set max_reviews:=3 >/dev/null
 ok "verify default" '[[ "$(model --verify)" == default ]]'
 ok "no Opus without escalation" '[[ $(grep -c "model opus" "$(sh dir)/decisions.md") -eq 1 ]]'
 echo plan >"$(sh dir)/plan.md"; sh policy-base add >/dev/null
@@ -139,9 +141,9 @@ git -C "$T/next" switch -q -c feat/n
 nx() { (cd "$T/next" && bash "$CLI" "$@"); }
 nxc() { git -C "$T/next" add -A && git -C "$T/next" -c user.name=t -c user.email=t@t commit -q -m "$1"; }
 nx init --target main >/dev/null
-ok "next on a new run is study" '[[ "$(nx next)" == *"phase: study"* && "$(nx next)" == *"action: study"* ]]'
+ok "next on a new run is work" '[[ "$(nx next)" == *"phase: study"* && "$(nx next)" == *"action: work"* && "$(nx next)" == *"stops_left: 3"* ]]'
 nx set phase=implement >/dev/null
-ok "next implement" '[[ "$(nx next)" == *"action: implement"* ]]'
+ok "next implement is work" '[[ "$(nx next)" == *"action: work"* ]]'
 nx set phase=waiting_ci >/dev/null
 ok "next waits on CI" '[[ "$(nx next)" == *"action: wait"* && "$(nx next)" == *"phase=triage"* ]]'
 nx set phase=waiting_user question=which-cache >/dev/null
@@ -160,13 +162,10 @@ nx review-start >/dev/null
 ok "next triages a review that covers HEAD" '[[ "$(nx next)" == *"action: triage-review"* && "$(nx next)" != *"verify: spent"* ]]'
 echo y >"$T/next/y.txt"; nxc y
 ok "next reviews again when HEAD moved and budget remains" '[[ "$(nx next)" == *"action: review-start"* && "$(nx next)" != *verify* ]]'
-nx set reviews:=3 max_reviews:=3 >/dev/null
+nx set reviews:=2 max_reviews:=2 >/dev/null
 echo z >"$T/next/z.txt"; nxc z
-ok "next sends a spent budget to the verify call" '[[ "$(nx next)" == *"action: review-start --verify"* ]]'
-nx review-start --verify >/dev/null
-ok "next triages a spent verify call" '[[ "$(nx next)" == *"action: triage-review"* && "$(nx next)" == *"verify: spent"* ]]'
-echo w >"$T/next/w.txt"; nxc w
-ok "next asks when a fix lands after the verify call" '[[ "$(nx next)" == *"action: ask"* ]]'
+ok "next asks when the budget is spent and HEAD moved" '[[ "$(nx next)" == *"action: ask"* && "$(nx next)" != *verify* ]]'
+ok "accepting the tree does not need a verify call" 'nx clear --remediated --reason accept >/dev/null && [[ "$(nx get phase)" == push ]]'
 tree=$(git -C "$T/next" rev-parse 'HEAD^{tree}')
 nx set "cleared_tree=$tree" phase=push pr:=4 >/dev/null
 ok "next names the PR on a cleared tree" '[[ "$(nx next)" == *"action: push"* && "$(nx next)" == *"pr: 4"* ]]'

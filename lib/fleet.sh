@@ -631,11 +631,14 @@ card_clip() {
 # The lead's only slice evidence on a wake. The study (current state, impact
 # map, assumptions) and the slice logs stay out: that re-read is the token cost.
 fleet_card() {
-  local record="$1" rows proposal n cat base target wt dir fields rec why merged_n commits question retargeted
+  local record="$1" rows proposal n cat base target wt dir fields rec why merged_n commits question retargeted blocks
   rows=$(fleet_rows "$record") || exit 1
   proposal=$(jq -r .proposal "$record")
   echo "evidence: this card only; do not read the study sections or a slice log"
   printf 'proposal: %s\n' "$proposal"
+  blocks=$(jq -r '.lead.stop_blocks // 0' "$record")
+  echo "stops_left: $(( SHEPHERD_MAX_STOP_BLOCKS - blocks < 0 ? 0 : SHEPHERD_MAX_STOP_BLOCKS - blocks ))"
+  echo "wait_budget_s: 1800"
   jq -r '
     "running: \(map(select(.category == "running")) | length) pending: \(map(select(.category == "pending")) | length) gated: \(map(select(.category == "gated")) | length)"
   ' <<<"$rows"

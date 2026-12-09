@@ -17,8 +17,8 @@
 #                                      plus the proposal's rules, impact map, decisions, recommendation
 #   review-start [--plan|--verify] [--escalate WHY]   reserve the next review in this round's budget
 #                                      and print the reviewer model; --plan uses the separate
-#                                      plan-review budget; --verify reserves the one extra call that
-#                                      checks fixes once the round's budget is spent; --escalate
+#                                      plan-review budget; --verify reserves an optional extra call
+#                                      once the budget is spent; next does not require it; --escalate
 #                                      (the previous call's DECISION or design finding) picks Opus
 #   review-round --reason WHY [--user] start a new review round with a fresh budget (after a PR:
 #                                      max_reviews_after_pr); without --user it needs a PR and a
@@ -113,7 +113,7 @@ cmd_init() {
       --arg target "${target:-$(shepherd_target_branch)}" \
       --arg issue "$issue" --arg pr "$pr" \
       --arg kind "$kind" --arg ref "$ref" --arg url "$url" \
-      --argjson max "${max:-3}" --argjson max_plan "${max_plan:-2}" \
+      --argjson max "${max:-2}" --argjson max_plan "${max_plan:-2}" \
       --arg now "$(shepherd_now)" \
       '{branch: $branch, target_branch: $target, phase: "study",
         source_kind: $kind,
@@ -531,7 +531,7 @@ cmd_review_start() {
   [[ "$mode" == "--verify" ]] && { cmd_review_start_verify "$escalate"; return; }
   n=$(shepherd_get reviews)
   max=$(shepherd_get max_reviews)
-  (( n < max )) || die "review budget spent ($n of $max). Fix the last findings, commit, then \`shepherd review-start --verify\`."
+  (( n < max )) || die "review budget spent ($n of $max). Start a new round, or accept the tree with \`shepherd clear --remediated --reason <answer>\`."
   [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "commit the exact state to review first"
   n=$((n + 1))
   model=$(review_model normal "$n" "$escalate") || exit 1
@@ -571,18 +571,14 @@ cmd_clear() {
       round=$(current_round)
       (( $(shepherd_get reviews) >= $(shepherd_get max_reviews) )) \
         || die "--remediated is only for the last review in the budget; review again instead"
-      [[ "$(shepherd_get verified_round)" == "$round" ]] \
-        || die "run the verify call first: \`shepherd review-start --verify\`"
       [[ "$(shepherd_get remediated_round)" != "$round" ]] \
         || die "round $round was already remediated; start a new round with \`shepherd review-round\`"
       [[ -n "$reason" ]] || die "--remediated needs --reason with the user's answer"
-      candidate=$(shepherd_get review_candidate)
-      [[ "$(git rev-parse "$candidate^{tree}")" == "$tree" ]] \
-        || die "HEAD tree differs from the verify call's candidate $candidate; the user's answer does not cover it"
+      [[ -n "$(shepherd_get review_candidate)" ]] || die "no review in this round"
       shepherd_set "reviewed_head=$(git rev-parse HEAD)" "reviewed_tree=$tree" "cleared_tree=$tree" "phase=push" \
         "remediated_round:=$round" "round_reopenable:=true"
       cmd_decision --title "round $round remediated at $(git rev-parse HEAD)" \
-        --decision "cleared with the verify call's findings open, on the user's answer" --why "$reason"
+        --decision "cleared with findings open, on the user's answer" --why "$reason"
       ;;
     exempt)
       shepherd_in_list "$class" "$EXEMPT_CLASSES" || die "exempt class must be one of: $EXEMPT_CLASSES"
@@ -591,7 +587,7 @@ cmd_clear() {
       [[ -n "$candidate" ]] || die "nothing reviewed yet; an exemption chains from a reviewed commit"
       if (( $(shepherd_get reviews) >= $(shepherd_get max_reviews) )) \
         && [[ "$(git rev-parse "$candidate^{tree}")" != "$(shepherd_get reviewed_tree)" ]]; then
-        die "the budget is spent and the last call's findings are not cleared; run \`shepherd review-start --verify\`"
+        die "the budget is spent and the last call's findings are not cleared; start a new round, or accept the tree with \`shepherd clear --remediated --reason <answer>\`"
       fi
       shepherd_set "cleared_tree=$tree" "phase=push"
       cmd_decision --title "exempt delta ($class) at $(git rev-parse HEAD)" \
@@ -990,7 +986,7 @@ cmd_propose_session() {
 }
 
 run_gate() {
-  local tree cleared reviews max round verified candidate covered pr
+  local tree cleared reviews max candidate covered pr
   if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
     echo "action: commit"
     return
@@ -1008,33 +1004,26 @@ run_gate() {
     return
   fi
   reviews=$(shepherd_get reviews); reviews=${reviews:-0}
-  max=$(shepherd_get max_reviews); max=${max:-3}
-  round=$(current_round)
-  verified=$(shepherd_get verified_round)
+  max=$(shepherd_get max_reviews); max=${max:-2}
   candidate=$(shepherd_get review_candidate)
   covered=0
   if [[ -n "$candidate" ]] && git rev-parse -q --verify "${candidate}^{tree}" >/dev/null; then
     [[ "$(git rev-parse "${candidate}^{tree}")" == "$tree" ]] && covered=1
   fi
-  if (( reviews < max )); then
-    if [[ "$covered" == 0 ]]; then echo "action: review-start"; else echo "action: triage-review"; fi
-    return
-  fi
-  if [[ "$verified" != "$round" ]]; then
-    if [[ "$covered" == 0 ]]; then echo "action: review-start --verify"; else echo "action: triage-review"; fi
+  if (( reviews < max )) && [[ "$covered" == 0 ]]; then
+    echo "action: review-start"
     return
   fi
   if [[ "$covered" == 0 ]]; then
     echo "action: ask"
-    echo "question: the verify call does not cover HEAD; start a new round, or accept the tree as is"
+    echo "question: the review budget is spent and does not cover HEAD; start a new round, or accept the tree as is"
     return
   fi
   echo "action: triage-review"
-  echo "verify: spent"
 }
 
 cmd_next() {
-  local phase kind
+  local phase kind blocks
   echo "evidence: do this action only, then run next again"
   if shepherd_diagnose_active; then
     kind=$(jq -r '.kind // "diagnosis"' "$(shepherd_diagnose_file)")
@@ -1047,10 +1036,11 @@ cmd_next() {
     return
   fi
   phase=$(shepherd_get phase)
+  blocks=$(shepherd_get stop_blocks); blocks=${blocks:-0}
   echo "phase: $phase"
+  echo "stops_left: $(( SHEPHERD_MAX_STOP_BLOCKS - blocks < 0 ? 0 : SHEPHERD_MAX_STOP_BLOCKS - blocks ))"
   case "$phase" in
-    study) echo "action: study" ;;
-    implement) echo "action: implement" ;;
+    study|implement) echo "action: work" ;;
     review|push) run_gate ;;
     triage) echo "action: triage" ;;
     waiting_user)
