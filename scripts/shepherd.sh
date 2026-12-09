@@ -1051,8 +1051,7 @@ cmd_next() {
   echo "phase: $phase"
   echo "stops_left: $(( SHEPHERD_MAX_STOP_BLOCKS - blocks < 0 ? 0 : SHEPHERD_MAX_STOP_BLOCKS - blocks ))"
   case "$phase" in
-    study) echo "action: study" ;;
-    implement) echo "action: implement" ;;
+    study|implement) echo "action: work" ;;
     review|push) run_gate ;;
     triage) echo "action: triage" ;;
     waiting_user)

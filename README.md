@@ -104,7 +104,7 @@ The hooks do nothing on branches without shepherd state (except the Stop and Ses
 - Small deltas such as formatter output, test-only fixes, and clean merges skip re-review.
 - CI and hosted review are waited on by background commands, not by polling turns.
 - A lead does not study the repo. `propose-session` runs that study in its own session and returns a bounded card. Each wake reads `fleet card` (the question, the slice's recommendation, and the proposal's rules and decisions), not the study and not the slice log.
-- A run does not re-decide its stage. `shepherd.sh next` reads the phase, the review budget, and the cleared tree, and prints the one next action. A resumed session runs that instead of reloading the brief and the state file.
+- A run does not follow a stage list. While the phase is study or implement, `shepherd.sh next` says `work` and the model chooses how. The command still decides the push gate: commit, review of that tree, then push. A resumed session runs `next` instead of reloading the brief and the state file.
 
 ## When it interrupts you
 
