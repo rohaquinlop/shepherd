@@ -7,6 +7,7 @@
 #   branch-name --summary TEXT [--ref REF] [--type TYPE] [--apply]   render the branch pattern;
 #                                      --apply switches to it when the branch is fresh
 #   status                             print state.json
+#   next                               the one next action for this run; do it, then run next again
 #   get KEY | set KEY=VAL|KEY:=JSON... read or write state
 #   decision --title T --decision D --why W [--source S]
 #   policy-base add|remove             clean checkout of the target branch tip
@@ -988,6 +989,95 @@ cmd_propose_session() {
   proposal_card "$ready_file"
 }
 
+run_gate() {
+  local tree cleared reviews max round verified candidate covered pr
+  if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+    echo "action: commit"
+    return
+  fi
+  tree=$(git rev-parse 'HEAD^{tree}')
+  cleared=$(shepherd_get cleared_tree)
+  if [[ -n "$cleared" && "$cleared" == "$tree" ]]; then
+    pr=$(shepherd_get pr)
+    echo "action: push"
+    echo "pr: ${pr:-none}"
+    return
+  fi
+  if [[ -z "$(shepherd_get policy_base_dir)" ]]; then
+    echo "action: policy-base add"
+    return
+  fi
+  reviews=$(shepherd_get reviews); reviews=${reviews:-0}
+  max=$(shepherd_get max_reviews); max=${max:-3}
+  round=$(current_round)
+  verified=$(shepherd_get verified_round)
+  candidate=$(shepherd_get review_candidate)
+  covered=0
+  if [[ -n "$candidate" ]] && git rev-parse -q --verify "${candidate}^{tree}" >/dev/null; then
+    [[ "$(git rev-parse "${candidate}^{tree}")" == "$tree" ]] && covered=1
+  fi
+  if (( reviews < max )); then
+    if [[ "$covered" == 0 ]]; then echo "action: review-start"; else echo "action: triage-review"; fi
+    return
+  fi
+  if [[ "$verified" != "$round" ]]; then
+    if [[ "$covered" == 0 ]]; then echo "action: review-start --verify"; else echo "action: triage-review"; fi
+    return
+  fi
+  if [[ "$covered" == 0 ]]; then
+    echo "action: ask"
+    echo "question: the verify call does not cover HEAD; start a new round, or accept the tree as is"
+    return
+  fi
+  echo "action: triage-review"
+  echo "verify: spent"
+}
+
+cmd_next() {
+  local phase kind
+  echo "evidence: do this action only, then run next again"
+  if shepherd_diagnose_active; then
+    kind=$(jq -r '.kind // "diagnosis"' "$(shepherd_diagnose_file)")
+    echo "action: stop"
+    echo "reason: a $kind is active; end it before this run"
+    return
+  fi
+  if ! shepherd_is_active; then
+    echo "action: start"
+    return
+  fi
+  phase=$(shepherd_get phase)
+  echo "phase: $phase"
+  case "$phase" in
+    study) echo "action: study" ;;
+    implement) echo "action: implement" ;;
+    review|push) run_gate ;;
+    triage) echo "action: triage" ;;
+    waiting_user)
+      echo "action: ask"
+      echo "question: $(shepherd_get question)"
+      ;;
+    waiting_reviewer)
+      echo "action: wait"
+      echo "wake: set phase=review, then run next"
+      ;;
+    waiting_ci)
+      echo "action: wait"
+      echo "wake: green checks set phase=triage; a failure of yours sets phase=implement; then run next"
+      ;;
+    waiting_review)
+      echo "action: wait"
+      echo "wake: set phase=triage, then run next"
+      ;;
+    waiting_merge)
+      echo "action: wait"
+      echo "wake: exit 0 runs after-merge; exit 4 or 3 sets phase=done"
+      ;;
+    done) echo "action: stop" ;;
+    *) die "next: unknown phase $phase" ;;
+  esac
+}
+
 command -v jq >/dev/null || die "jq is required"
 
 sub="$1"
@@ -997,6 +1087,7 @@ case "$sub" in
   dir) shepherd_dir || die "not inside a git repository"; echo ;;
   branch-name) cmd_branch_name "$@" ;;
   status) require_active; cat "$(shepherd_state_file)" ;;
+  next) cmd_next ;;
   get) require_active; shepherd_get "$1" ;;
   set) require_active; shepherd_set "$@" ;;
   decision) cmd_decision "$@" ;;
