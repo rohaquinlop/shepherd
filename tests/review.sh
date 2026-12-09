@@ -139,7 +139,7 @@ git -C "$T/next" switch -q -c feat/n
 nx() { (cd "$T/next" && bash "$CLI" "$@"); }
 nxc() { git -C "$T/next" add -A && git -C "$T/next" -c user.name=t -c user.email=t@t commit -q -m "$1"; }
 nx init --target main >/dev/null
-ok "next on a new run is study" '[[ "$(nx next)" == *"phase: study"* && "$(nx next)" == *"action: study"* ]]'
+ok "next on a new run is study" '[[ "$(nx next)" == *"phase: study"* && "$(nx next)" == *"action: study"* && "$(nx next)" == *"stops_left: 3"* ]]'
 nx set phase=implement >/dev/null
 ok "next implement" '[[ "$(nx next)" == *"action: implement"* ]]'
 nx set phase=waiting_ci >/dev/null

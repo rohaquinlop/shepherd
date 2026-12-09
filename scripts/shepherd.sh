@@ -1034,7 +1034,7 @@ run_gate() {
 }
 
 cmd_next() {
-  local phase kind
+  local phase kind blocks
   echo "evidence: do this action only, then run next again"
   if shepherd_diagnose_active; then
     kind=$(jq -r '.kind // "diagnosis"' "$(shepherd_diagnose_file)")
@@ -1047,7 +1047,9 @@ cmd_next() {
     return
   fi
   phase=$(shepherd_get phase)
+  blocks=$(shepherd_get stop_blocks); blocks=${blocks:-0}
   echo "phase: $phase"
+  echo "stops_left: $(( SHEPHERD_MAX_STOP_BLOCKS - blocks < 0 ? 0 : SHEPHERD_MAX_STOP_BLOCKS - blocks ))"
   case "$phase" in
     study) echo "action: study" ;;
     implement) echo "action: implement" ;;

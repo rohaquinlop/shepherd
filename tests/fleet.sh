@@ -319,7 +319,7 @@ U="$T/card"; repo "$U"; sh "$U" fleet start "$Q" --max 1 >/dev/null
 cw() { jq -r --arg n "$1" '.slices[$n].worktree' "$U/.git/shepherd/_fleet/card.json"; }
 : > "$FAKE/claude.log"
 card=$(sh "$U" fleet card)
-ok "a running fleet card has counts and not the study" '[[ "$card" == *"running: 1 pending: 1 gated: 0"* && "$card" != *UNIQUE_CURRENT_STATE_SHOULD_NOT_LEAK* && "$card" != *"keep the helper"* ]]'
+ok "a running fleet card has counts and not the study" '[[ "$card" == *"running: 1 pending: 1 gated: 0"* && "$card" == *"stops_left:"* && "$card" == *"wait_budget_s: 1800"* && "$card" != *UNIQUE_CURRENT_STATE_SHOULD_NOT_LEAK* && "$card" != *"keep the helper"* ]]'
 ok "a card does not read slice logs" '! grep -q "	logs " "$FAKE/claude.log"'
 sh "$(cw 1)" init >/dev/null
 sh "$(cw 1)" set phase=waiting_user question=which-cache
