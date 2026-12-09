@@ -1,12 +1,12 @@
 ---
 name: lead
-description: Take an ambitious goal — an idea, a GitHub issue, a whole Jira story, or an existing proposal — to a set of merge-ready PRs. The proposal study runs in its own session; each wake reads a bounded fleet card, not the repo or slice logs. Runs independent slices in parallel as /shepherd:run sessions in their own worktrees, waits on fleet events without polling, accepts a slice recommendation the card's rules do not forbid, re-plans when a slice finds new work, and reaches the user only for a choice the card cannot settle. Never implements and never merges. Use when the user wants a large change or several related changes delivered with as little input as possible.
+description: Take an ambitious goal — an idea, a GitHub issue, a whole Jira story, or an existing proposal — to a set of merge-ready PRs. The proposal study runs in its own session; each wake reads a bounded fleet card, not the repo or slice logs. Runs independent slices in parallel as /shepherd:run sessions in their own worktrees, waits on fleet events without polling, accepts a slice recommendation the card's rules do not forbid, re-plans when a slice finds new work, and reaches the user only for a choice the card cannot settle. A slice that fits in this session can be implemented here. Never merges. Use when the user wants a large change or several related changes delivered with as little input as possible.
 argument-hint: "<goal, issue, Jira key, or docs/proposals/<file>.md>"
 ---
 
 # shepherd: lead
 
-Coordinate, do not implement. Each slice is implemented, reviewed, and pushed by its own `/shepherd:run` session in its own worktree. Do not study the repo in this session, and do not read a slice log or the proposal's study (current state, impact map, assumptions). `propose-session` studies in its own session. On a wake, `fleet card` is the only slice evidence: follow the action it prints. You add judgment only where that action says a printed rule or decision may forbid the recommendation, where a slice needs a re-plan, or at the final check.
+Implement a slice here when it fits in this session. Start a `/shepherd:run` session in its own worktree only when the slice needs its own context. Do not study the repo in this session, and do not read a slice log or the proposal's study (current state, impact map, assumptions). `propose-session` studies in its own session. On a wake, `fleet card` is the only slice evidence: follow the action it prints. You add judgment only where that action says a printed rule or decision may forbid the recommendation, where a slice needs a re-plan, or at the final check.
 
 The CLI is `../../scripts/shepherd.sh` relative to this skill's base directory. `$SHEPHERD` below means its absolute path; write it out in every call. Run it from the repository root of the main checkout. When the repository has more than one fleet, add `--fleet <slug>` (the proposal's file name without `.md`) after the subcommand of every fleet call except `start`.
 
@@ -66,7 +66,6 @@ The first time every slice is ready, merged, or finished:
 
 ## Never
 
-- Implement, commit, or push in the lead session; each slice does its own.
 - Merge a PR, or pass a looser permission mode to a slice.
 - Settle an **accept** that a rule or decision on the card forbids, or settle one by reading past the card.
 - Poll `fleet status` in turns; wait on `fleet wait` in the background.

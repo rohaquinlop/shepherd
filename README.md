@@ -81,7 +81,7 @@ Each generated skill ships a `verify.json` beside its `SKILL.md`: `kind` (`app` 
 | `skills/run` | The playbook. Claude follows it in your main session and writes the code there. It runs the project's verify skills that cover the changed files and hands their evidence to the reviewer. |
 | `skills/diagnose` | Finds and proves a root cause, writes it to `docs/diagnoses/`. Never fixes. |
 | `skills/propose` | Checks whether an idea is possible, writes a verdict, options, and slices to `docs/proposals/`. Never implements. |
-| `skills/lead` | Coordinates a goal: a separate session proposes slices, the lead runs them in parallel through the fleet commands, settles a question from `fleet card` or asks you, reports the merge queue. Never implements or merges. |
+| `skills/lead` | Coordinates a goal: a separate session proposes slices, the lead runs them in parallel through the fleet commands, settles a question from `fleet card` or asks you, reports the merge queue. A slice that fits in the lead session can be implemented there. Never merges. |
 | `lib/fleet.sh` | `shepherd.sh fleet`: starts a background session per ready slice in its own worktree (or prepares it for an app session), tracks status from `claude agents`, shepherd state, and `gh`, and wakes the lead on changes. Runs every `claude` call. No model calls. |
 | `skills/verify` | Writes a project-local verify skill that drives the real app (`app`) or formally checks one property (`formal`), proves it once, and keeps it in line with the code (`maintain`). Never edits product code in your work tree. |
 | `skills/followup` | Parks a verified, out-of-scope side issue as a GitHub issue or Jira draft, after your yes. Never widens the current change. |
