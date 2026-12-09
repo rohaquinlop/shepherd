@@ -15,6 +15,8 @@
 #                                      --plan bundles plan.md for a design review instead of the diff
 #   source FILE[#slice-N]              copy a write-up to source.md; #slice-N keeps only that slice
 #                                      plus the proposal's rules, impact map, decisions, recommendation
+#   brief FILE | plan FILE             copy FILE over brief.md or plan.md in the state dir
+#   scratch FILE                       copy FILE into the active diagnosis or proposal scratch dir
 #   review-start [--plan|--verify] [--escalate WHY]   reserve the next review in this round's budget
 #                                      and print the reviewer model; --plan uses the separate
 #                                      plan-review budget; --verify reserves an optional extra call
@@ -313,6 +315,34 @@ cmd_source() {
   echo "$out"
 }
 
+# The state dir is under .git, which the file tools refuse to write. The model
+# writes the text outside the repository and these commands copy it in.
+install_state_file() {
+  local name="$1" file="$2" dir
+  require_active
+  [[ -n "$file" && -f "$file" ]] || die "$name FILE"
+  [[ -s "$file" ]] || die "$name: $file is empty"
+  dir=$(shepherd_dir)
+  cp "$file" "$dir/$name"
+  echo "$dir/$name"
+}
+
+cmd_brief() { install_state_file brief.md "$1"; }
+
+cmd_plan() { install_state_file plan.md "$1"; }
+
+cmd_scratch() {
+  local file="$1" dest base
+  [[ -n "$file" && -f "$file" ]] || die "scratch FILE"
+  shepherd_diagnose_active || die "no active diagnosis or proposal"
+  base=$(basename "$1")
+  [[ "$base" != "." && "$base" != ".." ]] || die "scratch: bad file name"
+  dest="$(jq -r .scratch "$(shepherd_diagnose_file)")/$base"
+  mkdir -p "$(dirname "$dest")"
+  cp "$file" "$dest"
+  echo "$dest"
+}
+
 cmd_bundle() {
   require_active
   local findings="" verified="" plan="" base_sha head merge_base reviewed issue pr out slug
@@ -326,7 +356,7 @@ cmd_bundle() {
   done
   base_sha=$(shepherd_get policy_base_sha)
   [[ -n "$(shepherd_get policy_base_dir)" ]] || die "run \`shepherd policy-base add\` first"
-  [[ -z "$plan" || -s "$plan" ]] || die "write plan.md in the state dir first"
+  [[ -z "$plan" || -s "$plan" ]] || die "write the plan outside the repository, then \`shepherd plan FILE\`"
   head=$(git rev-parse HEAD)
   merge_base=$(git merge-base "$base_sha" "$head")
   reviewed=$(shepherd_get previous_candidate)
@@ -446,7 +476,7 @@ review_reserved() {
 
 cmd_review_start_plan() {
   local escalate="$1" n max model
-  [[ -s "$(shepherd_dir)/plan.md" ]] || die "write plan.md in the state dir first"
+  [[ -s "$(shepherd_dir)/plan.md" ]] || die "write the plan outside the repository, then \`shepherd plan FILE\`"
   [[ -n "$(shepherd_get policy_base_dir)" ]] || die "run \`shepherd policy-base add\` first"
   n=$(shepherd_get plan_reviews)
   max=$(shepherd_get max_plan_reviews)
@@ -997,6 +1027,9 @@ run_gate() {
     pr=$(shepherd_get pr)
     echo "action: push"
     echo "pr: ${pr:-none}"
+    echo "target: $(shepherd_get target_branch)"
+    echo "then: push the cleared commit. When pr is none, open the PR against target and set pr:=<number>. Then set phase=waiting_ci and run watch in the background."
+    echo "watch: gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>"
     return
   fi
   if [[ -z "$(shepherd_get policy_base_dir)" ]]; then
@@ -1023,7 +1056,7 @@ run_gate() {
 }
 
 cmd_next() {
-  local phase kind blocks
+  local phase kind blocks reviews max pr after hosted
   echo "evidence: do this action only, then run next again"
   if shepherd_diagnose_active; then
     kind=$(jq -r '.kind // "diagnosis"' "$(shepherd_diagnose_file)")
@@ -1042,7 +1075,13 @@ cmd_next() {
   case "$phase" in
     study|implement) echo "action: work" ;;
     review|push) run_gate ;;
-    triage) echo "action: triage" ;;
+    triage)
+      echo "action: triage"
+      echo "threads: threads"
+      hosted=$(shepherd_config hosted_reviewers | paste -sd ' ' -)
+      echo "hosted: ${hosted:-none}"
+      echo "then: a valid comment is fixed, reviewed, and pushed. An invalid one is replied with evidence. One you cannot test is an interrupt. When hosted is not none, follow hosted-review.md."
+      ;;
     waiting_user)
       echo "action: ask"
       echo "question: $(shepherd_get question)"
@@ -1053,7 +1092,7 @@ cmd_next() {
       ;;
     waiting_ci)
       echo "action: wait"
-      echo "wake: green checks set phase=triage; a failure of yours sets phase=implement; then run next"
+      echo "wake: green checks set phase=triage; a failure of yours is fixed and reviewed again; a failure that already happens on the target branch is recorded; then run next"
       ;;
     waiting_review)
       echo "action: wait"
@@ -1063,7 +1102,17 @@ cmd_next() {
       echo "action: wait"
       echo "wake: exit 0 runs after-merge; exit 4 or 3 sets phase=done"
       ;;
-    done) echo "action: stop" ;;
+    done)
+      reviews=$(shepherd_get reviews); reviews=${reviews:-0}
+      max=$(shepherd_get max_reviews); max=${max:-2}
+      pr=$(shepherd_get pr)
+      echo "action: stop"
+      echo "pr: ${pr:-none}"
+      echo "reviews: $reviews of $max"
+      after=$(shepherd_config after_done)
+      [[ -n "$after" ]] && echo "after_done: $after"
+      echo "report: the PR URL, what changed, checks run, reviews, exemptions, and what the user must do. When after_done is wait_merge and fleet self fails, set phase=waiting_merge and run wait-merge in the background."
+      ;;
     *) die "next: unknown phase $phase" ;;
   esac
 }
@@ -1083,6 +1132,9 @@ case "$sub" in
   decision) cmd_decision "$@" ;;
   policy-base) cmd_policy_base "$@" ;;
   source) cmd_source "$@" ;;
+  brief) cmd_brief "$@" ;;
+  plan) cmd_plan "$@" ;;
+  scratch) cmd_scratch "$@" ;;
   bundle) cmd_bundle "$@" ;;
   review-start) cmd_review_start "$@" ;;
   review-round) cmd_review_round "$@" ;;

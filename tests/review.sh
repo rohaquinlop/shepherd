@@ -149,7 +149,7 @@ ok "next waits on CI" '[[ "$(nx next)" == *"action: wait"* && "$(nx next)" == *"
 nx set phase=waiting_user question=which-cache >/dev/null
 ok "next asks the open question" '[[ "$(nx next)" == *"action: ask"* && "$(nx next)" == *"question: which-cache"* ]]'
 nx set phase=done >/dev/null
-ok "next stops when done" '[[ "$(nx next)" == *"action: stop"* ]]'
+ok "next stops when done" '[[ "$(nx next)" == *"action: stop"* && "$(nx next)" == *"reviews: 0 of 2"* && "$(nx next)" == *"report:"* ]]'
 nx set phase=review >/dev/null
 echo x >"$T/next/x.txt"
 git -C "$T/next" add x.txt
@@ -168,7 +168,9 @@ ok "next asks when the budget is spent and HEAD moved" '[[ "$(nx next)" == *"act
 ok "accepting the tree does not need a verify call" 'nx clear --remediated --reason accept >/dev/null && [[ "$(nx get phase)" == push ]]'
 tree=$(git -C "$T/next" rev-parse 'HEAD^{tree}')
 nx set "cleared_tree=$tree" phase=push pr:=4 >/dev/null
-ok "next names the PR on a cleared tree" '[[ "$(nx next)" == *"action: push"* && "$(nx next)" == *"pr: 4"* ]]'
+ok "next names the PR on a cleared tree" '[[ "$(nx next)" == *"action: push"* && "$(nx next)" == *"pr: 4"* && "$(nx next)" == *"watch: gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>"* ]]'
+nx set phase=triage >/dev/null
+ok "next names the triage step" '[[ "$(nx next)" == *"action: triage"* && "$(nx next)" == *"threads: threads"* && "$(nx next)" == *"hosted: none"* ]]'
 git init -q -b main "$T/bare"
 git -C "$T/bare" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i
 ok "next with no state says start" '[[ "$(cd "$T/bare" && bash "$CLI" next)" == *"action: start"* ]]'

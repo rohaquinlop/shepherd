@@ -17,7 +17,7 @@ The CLI is `../../scripts/shepherd.sh` relative to this skill's base directory. 
 - edits to any file except the write-up, `docs/proposals/`, and the scratch dir it prints;
 - git and PR commands that commit, switch, reset, push, or comment.
 
-Put every probe, spike, and throwaway test in the scratch dir. Do not get around the guard with shell redirects or `sed -i`. A blocked command is never permission to change something else.
+Write a spike outside this repository, then `$SHEPHERD scratch <file>`. It copies the file into the scratch dir and prints the path. Do not write into the scratch dir, or into `.git`, with the file tools. Do not get around the guard with shell redirects or `sed -i`. A blocked command is never permission to change something else.
 
 ## 1. Start or resume
 
@@ -46,7 +46,7 @@ Keep an assumption table: `A1…An`, each with status `untested`, `confirmed`, o
 
 Loop:
 
-1. Pick the riskiest untested assumption, and the cheapest check that settles it: read the code or docs, run a read-only command, or write a spike in the scratch dir.
+1. Pick the riskiest untested assumption, and the cheapest check that settles it: read the code or docs, run a read-only command, or write a spike with `$SHEPHERD scratch <file>`.
 2. Run it yourself when you can. Anything that touches production or a remote environment needs a fresh yes from the user for that exact command; by default, hand the command to the user.
 3. Record the result, and update the table.
 

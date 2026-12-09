@@ -17,7 +17,7 @@ The CLI is `../../scripts/shepherd.sh` relative to this skill's base directory. 
 - edits to any file except the write-up, `docs/diagnoses/`, and the scratch dir it prints;
 - git and PR commands that commit, switch, reset, push, or comment.
 
-Put every probe, repro script, and throwaway test in the scratch dir. Do not get around the guard with shell redirects or `sed -i`. A failing hook or a blocked command is never permission to change something else.
+Write a probe outside this repository, then `$SHEPHERD scratch <file>`. It copies the file into the scratch dir and prints the path. Do not write into the scratch dir, or into `.git`, with the file tools. Do not get around the guard with shell redirects or `sed -i`. A failing hook or a blocked command is never permission to change something else.
 
 ## 1. Start or resume
 
