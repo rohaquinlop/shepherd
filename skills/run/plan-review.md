@@ -14,12 +14,13 @@ pre-push reviews. Nothing is committed or pushed.
    `plan call N of M`, under the same rules and model choice as the review gate (stage 3, step 5).
    While it runs in the background, `$SHEPHERD set phase=waiting_reviewer`. When its result
    arrives, `$SHEPHERD set phase=study`.
-5. Triage every finding as in the review gate: revise `plan.md` for a valid one, dismiss an invalid
-   one with evidence, and settle a `DECISION` as in *Decide by default*. If you revised the plan
-   and budget is left, go back to step 2, and pass the findings to `bundle --plan --findings`.
+5. Triage every finding as in the review gate: for a valid one, write the revised plan outside this
+   repository and run `$SHEPHERD plan <file>`. Dismiss an invalid one with evidence, and settle a
+   `DECISION` as in *Decide by default*. If you revised the plan and budget is left, go back to
+   step 2, and pass the findings to `bundle --plan --findings`.
 6. `$SHEPHERD policy-base remove`. If the last plan call returned `plan current`, or every finding
    left was dismissed with evidence, and every design choice in the plan is settled, record
    `$SHEPHERD decision --title "plan approved" --decision "implement plan.md" --why "<the review
    result and what settled each choice>"` and implement. Otherwise interrupt with one question on
    the unsettled choice: show the plan, the review result, the options, and your recommendation.
-   Update `plan.md` with the answer; do not spend another review unless budget is left.
+   Update the plan with `$SHEPHERD plan <file>`; do not spend another review unless budget is left.

@@ -15,6 +15,8 @@
 #                                      --plan bundles plan.md for a design review instead of the diff
 #   source FILE[#slice-N]              copy a write-up to source.md; #slice-N keeps only that slice
 #                                      plus the proposal's rules, impact map, decisions, recommendation
+#   brief FILE | plan FILE             copy FILE over brief.md or plan.md in the state dir
+#   scratch FILE                       copy FILE into the active diagnosis or proposal scratch dir
 #   review-start [--plan|--verify] [--escalate WHY]   reserve the next review in this round's budget
 #                                      and print the reviewer model; --plan uses the separate
 #                                      plan-review budget; --verify reserves an optional extra call
@@ -313,6 +315,34 @@ cmd_source() {
   echo "$out"
 }
 
+# The state dir is under .git, which the file tools refuse to write. The model
+# writes the text outside the repository and these commands copy it in.
+install_state_file() {
+  local name="$1" file="$2" dir
+  require_active
+  [[ -n "$file" && -f "$file" ]] || die "$name FILE"
+  [[ -s "$file" ]] || die "$name: $file is empty"
+  dir=$(shepherd_dir)
+  cp "$file" "$dir/$name"
+  echo "$dir/$name"
+}
+
+cmd_brief() { install_state_file brief.md "$1"; }
+
+cmd_plan() { install_state_file plan.md "$1"; }
+
+cmd_scratch() {
+  local file="$1" dest base
+  [[ -n "$file" && -f "$file" ]] || die "scratch FILE"
+  shepherd_diagnose_active || die "no active diagnosis or proposal"
+  base=$(basename "$1")
+  [[ "$base" != "." && "$base" != ".." ]] || die "scratch: bad file name"
+  dest="$(jq -r .scratch "$(shepherd_diagnose_file)")/$base"
+  mkdir -p "$(dirname "$dest")"
+  cp "$file" "$dest"
+  echo "$dest"
+}
+
 cmd_bundle() {
   require_active
   local findings="" verified="" plan="" base_sha head merge_base reviewed issue pr out slug
@@ -326,7 +356,7 @@ cmd_bundle() {
   done
   base_sha=$(shepherd_get policy_base_sha)
   [[ -n "$(shepherd_get policy_base_dir)" ]] || die "run \`shepherd policy-base add\` first"
-  [[ -z "$plan" || -s "$plan" ]] || die "write plan.md in the state dir first"
+  [[ -z "$plan" || -s "$plan" ]] || die "write the plan outside the repository, then \`shepherd plan FILE\`"
   head=$(git rev-parse HEAD)
   merge_base=$(git merge-base "$base_sha" "$head")
   reviewed=$(shepherd_get previous_candidate)
@@ -446,7 +476,7 @@ review_reserved() {
 
 cmd_review_start_plan() {
   local escalate="$1" n max model
-  [[ -s "$(shepherd_dir)/plan.md" ]] || die "write plan.md in the state dir first"
+  [[ -s "$(shepherd_dir)/plan.md" ]] || die "write the plan outside the repository, then \`shepherd plan FILE\`"
   [[ -n "$(shepherd_get policy_base_dir)" ]] || die "run \`shepherd policy-base add\` first"
   n=$(shepherd_get plan_reviews)
   max=$(shepherd_get max_plan_reviews)
@@ -1083,6 +1113,9 @@ case "$sub" in
   decision) cmd_decision "$@" ;;
   policy-base) cmd_policy_base "$@" ;;
   source) cmd_source "$@" ;;
+  brief) cmd_brief "$@" ;;
+  plan) cmd_plan "$@" ;;
+  scratch) cmd_scratch "$@" ;;
   bundle) cmd_bundle "$@" ;;
   review-start) cmd_review_start "$@" ;;
   review-round) cmd_review_round "$@" ;;
