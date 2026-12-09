@@ -1,6 +1,6 @@
 ---
 name: run
-description: Drive one change from a GitHub issue, a Jira story, a PR, or a pasted problem statement to a merge-ready PR without stopping for anything that does not need the user. Implements in the main session, reviews each push with a fresh read-only reviewer (at most 3 reviews per round, plus one verify call), pushes, watches CI, and triages every comment. Use when the user runs /shepherd:run, or when a SessionStart note says shepherd is active on the branch.
+description: Drive one change from a GitHub issue, a Jira story, a PR, or a pasted problem statement to a merge-ready PR without stopping for anything that does not need the user. Implements in the main session, checks the finished diff with a fresh read-only reviewer (one check plus one retry), pushes, watches CI, and triages every comment. Use when the user runs /shepherd:run, or when a SessionStart note says shepherd is active on the branch.
 argument-hint: "<GitHub issue/PR number or URL | Jira key or URL | docs/diagnoses/ write-up | pasted story or problem statement>"
 ---
 
@@ -50,7 +50,7 @@ Every turn, run `$SHEPHERD next` and do only that action, then run it again.
 |---|---|
 | `start` | stage 0 |
 | `work` | meet the source. No fixed step order. Read the brief and the decisions when they exist |
-| `commit`, `policy-base add`, `review-start` | the push gate, that step only. `review-start --verify` is the verify call |
+| `commit`, `policy-base add`, `review-start` | the push gate, that step only |
 | `triage-review` | stage 3 step 6, then step 7 |
 | `push` | stage 4. `pr: none` means open the PR |
 | `triage` | stage 6 |
@@ -146,8 +146,7 @@ Run before every push, unless the delta is exempt (see `exempt.md` in this skill
    `BUNDLE: <path>`, `POLICY_BASE: <path>`, `call N of M`. Never add hints on what to look for, your
    reasoning, or your notes: choosing the reviewer's concerns removes its independence.
    Model: follow the `model:` line `review-start` printed. `default` → pass no `model`; any other
-   value → pass it as `model`. Never choose the model yourself. For a verify call, the prompt line
-   is `verify call for round R` instead of `call N of M`.
+   value → pass it as `model`. Never choose the model yourself.
    If the agent runs in the background, `$SHEPHERD set phase=waiting_reviewer` and end the turn
    without polling. When its result arrives, `$SHEPHERD set phase=review` and continue.
 6. Triage every finding:
@@ -160,10 +159,8 @@ Run before every push, unless the delta is exempt (see `exempt.md` in this skill
      round (or plan review). It is the only way the next call runs on Opus.
 7. Run `$SHEPHERD next` and do that action. On `triage-review`, take the first that applies:
    `current at <sha>` or every finding dismissed → `$SHEPHERD clear --reviewed`. An exempt delta
-   (`exempt.md`) → `$SHEPHERD clear --exempt`. Do not exempt a fix to the last call once the budget
-   is spent. `verify: spent` with findings still open → interrupt: a new round, or
-   `$SHEPHERD clear --remediated --reason "<the user's answer>"`. A fix the user wants after that
-   needs a new round.
+   (`exempt.md`) → `$SHEPHERD clear --exempt`. When `next` says `ask`, the budget is spent and the
+   review does not cover HEAD: start a new round, or `$SHEPHERD clear --remediated --reason "<the user's answer>"`.
 8. `$SHEPHERD policy-base remove`.
 
 When the user asks to re-run reviews, record their words with `$SHEPHERD decision`, run
@@ -254,7 +251,7 @@ one too.
   settles, including one in a complex task's plan.
 - A claim you cannot reproduce in this environment.
 - Missing access: credentials, VPN, a required secret. Give the exact command the user must run.
-- The verify call still has findings on the last round's fixes.
+- The review budget is spent and the last review does not cover HEAD.
 
 In a fleet slice (`$SHEPHERD fleet self` succeeds), never use the question tool: it blocks the
 background session, so the lead's `fleet answer` cannot reach it. Record the interrupt with
@@ -273,7 +270,7 @@ fleet slice the answer may come from the lead instead of the user; treat it the 
 - Merge, force-push, or rewrite pushed history.
 - Implement in a subagent, or give the reviewer anything beyond the bundle, the policy base, and the
   call count.
-- Run more than the round's budget (`max_reviews`, or `max_reviews_after_pr` once `pr` is set)
-  plus one verify call in a round, or run `review-round --user` without the user's request. Treat the review gate as test execution.
+- Run more than the round's budget (`max_reviews`, or `max_reviews_after_pr` once `pr` is set),
+  or run `review-round --user` without the user's request. Treat the review gate as test execution.
 - Leave the session with uncommitted changes in an active phase.
 - Commit `.env` files or secrets.

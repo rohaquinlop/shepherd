@@ -99,7 +99,7 @@ The hooks do nothing on branches without shepherd state (except the Stop and Ses
 
 - No orchestrator relays work: the main session implements.
 - The reviewer gets a bundle (brief, diff or plan, PR discussion), not the conversation.
-- At most 3 pre-push reviews per round (1 per round once the PR exists), plus one verify call that checks fixes to the last round's findings, and at most 2 plan design reviews for a complex task. The first runs on Haiku, and so does every call once the PR exists, every call in a later round, and every verify call. Later calls in round 1 before the PR, and plan call 2, run on Sonnet. A call runs on Opus only when the previous call returned a `DECISION:` or a scope, public API, or design finding (`review-start --escalate`); `review-start` prints the model and records it in `decisions.md`.
+- One review of the finished diff per round, plus one retry (1 once the PR exists). A plan review is optional, not a step. The first call runs on Haiku, and so does every call once the PR exists and every call in a later round. A later call in round 1 before the PR runs on Sonnet. A call runs on Opus only when the previous call returned a `DECISION:` or a scope, public API, or design finding (`review-start --escalate`); `review-start` prints the model and records it in `decisions.md`.
 - A new round starts with each comment or CI fix round on the PR, or when you ask shepherd to re-run reviews (`shepherd.sh review-round --user --reason "..."`).
 - Small deltas such as formatter output, test-only fixes, and clean merges skip re-review.
 - CI and hosted review are waited on by background commands, not by polling turns.
@@ -112,10 +112,10 @@ shepherd decides by default. A choice is settled when the repo's rules, the sour
 
 It stops only for:
 
-- A design, API, or behavioral choice that nothing above settles, including one in a complex task's plan. A complex task whose plan review is clean and whose choices are all settled goes straight to implementation. The plan stays out of git.
+- A design, API, or behavioral choice that nothing above settles. The plan stays out of git.
 - A Jira story it cannot fetch (no Jira MCP or CLI): it asks you to paste it.
 - A claim it cannot reproduce here (credentials, VPN, a cluster).
-- Findings left after the verify call on the last round's fixes: start a new round, or accept the tree as is.
+- The review budget is spent and the last review does not cover HEAD: start a new round, or accept the tree as is.
 - An empty repository (no commits, no default branch): it asks once to run the bootstrap command it prints (an empty initial commit on the target branch and a push).
 - The PR is merge-ready. It never merges.
 
@@ -165,7 +165,7 @@ Add your repo's check commands (`uv run pytest:*`, `make lint:*`, ...). The pre-
 {
   "target_branch": "main",
   "verify": ["uv run ruff check", "uv run ty check", "uv run pytest {tests}"],
-  "max_reviews": 3,
+  "max_reviews": 2,
   "hosted_reviewers": ["coderabbitai"]
 }
 ```
@@ -185,9 +185,9 @@ A Jira-based work repo:
 |---|---|---|
 | `target_branch` | Branch PRs target and reviews read rules from | `origin/HEAD` |
 | `verify` | Targeted checks; `{tests}` and `{changed_files}` are filled per change | commands in the repo's `CLAUDE.md`/`AGENTS.md` |
-| `max_reviews` | Pre-push review budget per round | `3` |
+| `max_reviews` | Reviews of the finished diff per round, including one retry | `2` |
 | `max_reviews_after_pr` | Review budget for each round that starts once the PR exists | `1` |
-| `max_plan_reviews` | Plan design reviews for a complex task, separate from `max_reviews` | `2` |
+| `max_plan_reviews` | Optional plan reviews, separate from `max_reviews`. Not a required step | `2` |
 | `hosted_reviewers` | Bot or user logins whose PR reviews shepherd waits for | none |
 | `bundle_context_lines` | Line cap for the full branch diff a follow-up bundle adds as context (omitted when the new diff covers the branch) | `400` |
 | `branch_pattern` | Branch name; `{type}`, `{ref}`, `{KEY}`, `{number}`, `{slug}`. Also renames a fresh branch a harness created for a new worktree (no commits, no upstream) | `{type}/{ref}-{slug}` |
