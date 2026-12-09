@@ -8,7 +8,9 @@
 #
 # A dependent slice is stacked: it starts once each dependency is merged or
 # ready (phase done with a PR), with at most one unmerged dependency, whose
-# branch becomes its base. A finished slice (phase done, no PR) with no commits
+# branch becomes its base. A file shared with a ready or landed transitive
+# dependency is already on that base, so it does not block the slice.
+# A finished slice (phase done, no PR) with no commits
 # ahead of its base counts as merged. From the desktop app, every slice gets a
 # worktree and a session at start, since the app starts sessions only on the
 # user's turn; a slice that cannot run yet waits in its session behind a closed
@@ -143,13 +145,19 @@ fleet_rows() {
 fleet_base() {
   local rows="$1" n="$2" target="$3"
   jq -r --argjson n "$n" --arg target "$target" "$FLEET_LANDED"'
+    def ancestors($by; $ids):
+      ([$ids[] | ($by[tostring].depends // [])[]] | unique) as $next
+      | if ($next - $ids | length) == 0 then $ids
+        else ancestors($by; ($ids + $next | unique))
+        end;
     (map({key: (.slice | tostring), value: .}) | from_entries) as $by
     | $by[$n | tostring] as $s
     | [$s.depends[] | $by[tostring]] as $deps
+    | ancestors($by; ($s.depends // [])) as $anc
     | if any($deps[]; (landed or .category == "ready") | not) then empty
       elif ([$deps[] | select(.category == "ready")] | length) > 1 then empty
       elif any(.[]; .category != "pending" and .category != "gated" and (landed | not) and .slice != $n
-               and (.slice as $x | $s.depends | index($x) | not)
+               and (.slice as $x | $anc | index($x) | not)
                and ((.files - (.files - $s.files)) | length) > 0) then empty
       else ([$deps[] | select(.category == "ready") | .branch][0] // $target) end
   ' <<<"$rows"

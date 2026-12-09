@@ -367,5 +367,18 @@ ok "a merge after the report stays quiet" 'quiet "$N"'
 echo MERGED > "$FAKE/pr-42"
 ok "the last merge wakes the lead" '[[ "$(wait_rc "$N")" == "slice-2: ready/done -> merged/done rc=0" ]]'
 
+printf '### slice-1: bottom\n- **Depends on:** none\n- **Files:** `a.sh`\n### slice-2: middle\n- **Depends on:** slice-1\n- **Files:** `a.sh`\n### slice-3: top\n- **Depends on:** slice-2\n- **Files:** `a.sh`\n' > "$T/chain.md"
+CH="$T/chain"; repo "$CH"; sh "$CH" fleet start "$T/chain.md" --max 3 >/dev/null
+crec="$CH/.git/shepherd/_fleet/chain.json"
+cwt() { jq -r --arg n "$1" '.slices[$n].worktree' "$crec"; }
+cset() { (cd "$(cwt "$1")" && bash "$CLI" init >/dev/null && bash "$CLI" set "${@:2}"); }
+cset 1 phase=done pr:=81
+sh "$CH" fleet next >/dev/null
+ok "a shared-file chain stacks the middle slice" '[[ "$(jq -r ".slices[\"2\"].base" "$crec")" == fleet/chain/slice-1 && "$(jq -r ".slices[\"3\"].session" "$crec")" == null ]]'
+git -C "$(cwt 2)" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+cset 2 phase=done pr:=82
+sh "$CH" fleet next >/dev/null
+ok "a ready transitive dependency does not keep the top slice gated" '[[ "$(jq -r ".slices[\"3\"].base" "$crec")" == fleet/chain/slice-2 && "$(git -C "$(cwt 3)" rev-parse HEAD)" == "$(git -C "$(cwt 2)" rev-parse HEAD)" ]]'
+
 echo "pass=$pass fail=$fail"; rm -rf "$T"
 (( fail == 0 ))
