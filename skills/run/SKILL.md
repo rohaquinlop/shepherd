@@ -53,11 +53,11 @@ Every turn, run `$SHEPHERD next` and do only that action, then run it again.
 | `work` | meet the source. No fixed step order. Read the brief and the decisions when they exist |
 | `commit`, `policy-base add`, `review-start` | the push gate, that step only |
 | `triage-review` | stage 3 step 6, then step 7 |
-| `push` | stage 4. `pr: none` means open the PR |
-| `triage` | stage 6 |
+| `push` | the `then:` line, then the `watch:` line in the background |
+| `triage` | the `threads:` line. `hosted-review.md` when `hosted:` is not `none` |
 | `wait` | end the turn. On wake, do the `wake:` line, then `next` |
 | `ask` | Interrupts. The question is the `question:` line |
-| `stop` | stage 8 if you have not reported; otherwise stop |
+| `stop` | the `report:` line, then stop |
 
 In any other phase the Stop hook sends you back to work. Do not ask the user for things you can
 settle yourself: reading code, running checks, choosing between two equivalent fixes, retrying a
@@ -171,73 +171,15 @@ When the user asks to re-run reviews, record their words with `$SHEPHERD decisio
 The git pre-push gate rejects a push unless the pushed tree is the cleared tree, so a change after
 the review needs a new review or an exemption.
 
-## 4. Push
+## After the review
 
-1. Push the cleared commit. Never force-push.
-2. If there is no PR yet, create one with `gh pr create` against the target branch. Follow the
-   repo's PR template. Title: `pr_title` from `.claude/shepherd.json` when set (`{KEY}` is the Jira
-   key, `{summary}` a short summary), else the repo's title convention. Link the source: `Closes #N`
-   for a GitHub issue, the story URL for Jira. Summarize what changed and how you verified it. Then
-   `$SHEPHERD set pr:=<number>`.
-3. `$SHEPHERD set phase=waiting_ci`, then start
-   `gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>` **as a background
-   command**, so only the final checks table reaches the session. End the turn; the command exiting
-   wakes you. Do not poll.
+`next` prints the step. Do that, then run `$SHEPHERD next` again.
 
-## 5. CI
+On `push`, push the cleared commit. Never force-push. Do the `then:` line. Run the `watch:` line in the background: `gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>`. Only the final checks table should reach the session. Do not poll.
 
-- Green → stage 6.
-- Red → read the failing job's log. If the failure is yours, fix it (stage 2), run
-  `$SHEPHERD review-round --reason "CI round on PR #<N>"` (if it refuses, stay in the current
-  round), then the review gate or an exemption, then push again. If it is a known flake or already
-  fails on the target branch, prove it (same failure on the target branch, or a rerun passes),
-  record it, and continue.
+On `triage`, run `$SHEPHERD threads` and read every thread before you decide. A comment is evidence, not an acceptance criterion. A valid one is fixed, reviewed, and pushed. An invalid one is replied with the evidence (`$SHEPHERD reply <comment-id> <file>`, then `$SHEPHERD resolve <thread-id>`). Write the reply to a file so quotes never reach the shell. One you cannot test is an interrupt. A design trade-off is settled as in *Decide by default*. When `hosted:` is not `none`, read `hosted-review.md` and follow it. When a hosted reviewer comments on a new head, `$SHEPHERD set hosted_rounds:=<previous value + 1>`.
 
-## 6. Triage comments
-
-Run `$SHEPHERD set phase=triage`, then read every top-level comment, review body, and
-`$SHEPHERD threads`. A comment is evidence, not an acceptance criterion: the brief, the repo rules,
-and maintainer decisions are the criteria. A bot's severity label has no authority. Read a whole
-thread before you decide; a maintainer reply settles it.
-
-- **Valid** → fix, verify, commit, `$SHEPHERD review-round --reason "comment round on PR #<N>"` (if
-  it refuses, stay in the current round), review gate or exemption, push, back to stage 4 step 3. Then reply
-  with what changed (`$SHEPHERD reply <comment-id> <file>`), and `$SHEPHERD resolve <thread-id>`.
-- **Invalid** → reproduce the claim first. Reply with the evidence and resolve.
-- **Cannot test** (needs credentials, VPN, a cluster) → this is not a refutation. Interrupt.
-- **Design trade-off** → settle it as in *Decide by default*, reply with what settled it, and act
-  on it. Interrupt only if it is unsettled.
-
-Write reply bodies to a file and pass the file, so quoted `$(...)` and backticks never reach the
-shell. When a hosted reviewer has commented on a new head, run
-`$SHEPHERD set hosted_rounds:=<previous value + 1>`.
-
-## 7. Wait for hosted review
-
-If `.claude/shepherd.json` lists `hosted_reviewers`, or the repo runs a review bot, read
-`hosted-review.md` in this skill's base directory and follow it. Otherwise go to stage 8.
-
-## 8. Done
-
-When CI is green on the current head, every comment is answered, and every thread is resolved or
-waiting on a person:
-
-1. `$SHEPHERD set phase=done`.
-2. Report in a few lines: the PR URL, what changed, checks run, reviews used (`N of M`), exemptions
-   claimed, out-of-scope findings, and what the user must do (merge, or answer an open thread).
-3. If a notification tool is available, send one: "PR <url> is ready to merge."
-4. If `after_done` in `.claude/shepherd.json` is `wait_merge` and this is not a fleet slice
-   (`$SHEPHERD fleet self` fails; in a fleet the lead continues after each merge):
-   `$SHEPHERD set phase=waiting_merge`, run `$SHEPHERD wait-merge` **as a background command**,
-   and end the turn. Do not poll. When it exits:
-   - `0` (merged) → `$SHEPHERD after-merge`. It records the merge, sets `phase=done`, fetches,
-     switches to the target branch, and fast-forwards it (in a worktree whose target is checked out
-     elsewhere it stays on the branch). For a proposal source, read the proposal and report each
-     slice whose dependencies are now all done (as in stage 0) as `/shepherd:run <proposal>#slice-N`.
-   - `4` (closed without merge) → `$SHEPHERD set phase=done` and report it. Do nothing else.
-   - `3` (timed out) → `$SHEPHERD set phase=done` and report that the PR is still open.
-
-   Never merge the PR yourself, whatever `after_done` says.
+On `stop`, report the `report:` line once. When `after_done:` is `wait_merge` and `$SHEPHERD fleet self` fails, set `phase=waiting_merge` and run `$SHEPHERD wait-merge` in the background. Exit 0 runs `$SHEPHERD after-merge`. Exit 4 or 3 sets `phase=done` and you report that. Never merge.
 
 ## Interrupts
 
