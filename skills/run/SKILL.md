@@ -128,7 +128,7 @@ When `next` says `work`, meet the source. You choose what to read and in what or
 
 A plan review is optional. `plan-review.md` describes it. Do not run it as a required step.
 
-Write the code yourself, in this session. Never delegate implementation to a subagent. Run `$SHEPHERD verify-skills --changed` when files change. If it lists any, read `verify-skills.md` and follow it. Prove a new test with `$SHEPHERD prove-fails`. Commit in small conventional commits. Never stage secrets or `.env` files.
+This session owns the diff. Use a subagent only for a piece that needs its own context, and bring the result back here before you commit. Run `$SHEPHERD verify-skills --changed` when files change. If it lists any, read `verify-skills.md` and follow it. Prove a new test with `$SHEPHERD prove-fails`. Commit in small conventional commits. Never stage secrets or `.env` files.
 
 ## 3. Review gate
 
@@ -268,8 +268,7 @@ fleet slice the answer may come from the lead instead of the user; treat it the 
 ## Never
 
 - Merge, force-push, or rewrite pushed history.
-- Implement in a subagent, or give the reviewer anything beyond the bundle, the policy base, and the
-  call count.
+- Give the reviewer anything beyond the bundle, the policy base, and the call count.
 - Run more than the round's budget (`max_reviews`, or `max_reviews_after_pr` once `pr` is set),
   or run `review-round --user` without the user's request. Treat the review gate as test execution.
 - Leave the session with uncommitted changes in an active phase.
