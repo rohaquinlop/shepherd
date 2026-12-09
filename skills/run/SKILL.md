@@ -288,9 +288,11 @@ one too.
 - The verify call still has findings on the last round's fixes.
 
 In a fleet slice (`$SHEPHERD fleet self` succeeds), never use the question tool: it blocks the
-background session, so the lead's `fleet answer` cannot reach it. Put the options and your
-recommendation in the decision and your message, keep `phase=waiting_user` with the question set,
-and end the turn.
+background session, so the lead's `fleet answer` cannot reach it. Record the interrupt with
+`$SHEPHERD decision --title "unsettled" --decision "recommendation: <the option you recommend, one line>" --why "options: <A> | <B>. checked: <what you checked and why none of it settles this>"`,
+put that recommendation in your message, keep `phase=waiting_user` with the question set, and end
+the turn. The lead reads this from `fleet card` and does not read your log. A recommendation
+without `checked:` is not evidence, and the lead will ask the user.
 
 When the user answers, record the answer with `$SHEPHERD decision`, then leave `waiting_user` and
 clear the question in one call: `$SHEPHERD set phase=<the phase you were in> question:=null`. A

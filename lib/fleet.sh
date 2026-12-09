@@ -47,17 +47,22 @@ fleet_record() {
   printf '%s' "$files"
 }
 
-# One TSV row per slice: number, title, dependency numbers, files (comma-joined).
+# One TSV row per slice: number, title, dependency numbers, files (comma-joined),
+# and ok|bad. bad means the slice heading has no Depends on line or no Files line.
 fleet_parse() {
   awk '
-    function flush() { if (n != "") printf "%s\t%s\t%s\t%s\n", n, title, deps, files }
+    function flush() {
+      if (n == "") return
+      printf "%s\t%s\t%s\t%s\t%s\n", n, title, deps, files, (has_dep && has_files ? "ok" : "bad")
+    }
     /^### slice-[0-9]+:/ {
       flush()
       n = $2; sub(/^slice-/, "", n); sub(/:$/, "", n)
       title = $0; sub(/^### slice-[0-9]+:[ \t]*/, "", title)
-      deps = ""; files = ""; next
+      deps = ""; files = ""; has_dep = 0; has_files = 0; next
     }
     n != "" && /^- \*\*Depends on:\*\*/ {
+      has_dep = 1
       line = $0
       while (match(line, /slice-[0-9]+/)) {
         d = substr(line, RSTART + 6, RLENGTH - 6)
@@ -66,6 +71,7 @@ fleet_parse() {
       }
     }
     n != "" && /^- \*\*Files:\*\*/ {
+      has_files = 1
       line = $0
       while (match(line, /`[^`]+`/)) {
         f = substr(line, RSTART + 1, RLENGTH - 2)
@@ -256,12 +262,16 @@ fleet_attach() {
 }
 
 fleet_slices() {
-  fleet_parse "$1" | jq -Rn '
+  local parsed bad
+  parsed=$(fleet_parse "$1")
+  bad=$(awk -F '\t' '$5 == "bad" { printf "slice-%s ", $1 }' <<<"$parsed")
+  [[ -z "${bad// /}" ]] || die "missing Depends on or Files line: ${bad% }"
+  jq -Rn '
     [inputs | split("\t") | {key: .[0], value: {
       title: .[1],
       depends: (if .[2] == "" then [] else (.[2] | split(",") | map(tonumber)) end),
       files: (if .[3] == "" then [] else (.[3] | split(",")) end),
-      base: null, branch: null, worktree: null, session: null}}] | from_entries'
+      base: null, branch: null, worktree: null, session: null}}] | from_entries' <<<"$parsed"
 }
 
 fleet_missing() {
@@ -511,6 +521,186 @@ fleet_gate() {
   exit 3
 }
 
+# Lines under one ## heading, capped. The last line is "...truncated" when the cap hits.
+proposal_section() {
+  local file="$1" heading="$2" max="${3:-40}"
+  awk -v heading="$heading" -v max="$max" '
+    $0 == "## " heading { on = 1; next }
+    on && /^## / { exit }
+    on {
+      n++
+      if (n <= max) print
+      else if (n == max + 1) { print "...truncated"; exit }
+    }
+  ' "$file"
+}
+
+proposal_show() {
+  local body
+  body=$(proposal_section "$@")
+  if [[ -z "$body" ]]; then echo none; else printf '%s\n' "$body"; fi
+}
+
+proposal_verdict_line() {
+  sed -n 's/^- \*\*Verdict:\*\* //p' "$1" | head -1
+}
+
+# Slice headings plus the lines the lead acts on. Omits the study sections.
+proposal_slice_blocks() {
+  awk '
+    /^### slice-[0-9]+:/ { on = 1; n = 0; print; next }
+    /^## / { on = 0; next }
+    on && (/^- \*\*Depends on:\*\*/ || /^- \*\*Files:\*\*/ || /^- \*\*Scope:\*\*/ || /^\|/) {
+      n++
+      if (n <= 30) print
+      else if (n == 31) print "...truncated"
+    }
+  ' "$1"
+}
+
+proposal_card() {
+  local file="$1" slices
+  [[ -f "$file" ]] || die "propose-card FILE"
+  printf 'evidence: this card only; do not read the rest of the proposal file\n'
+  printf 'PROPOSAL: %s\n' "$file"
+  printf 'verdict: %s\n' "$(proposal_verdict_line "$file")"
+  echo "idea:"
+  proposal_show "$file" "Idea" 20
+  echo "rules:"
+  proposal_show "$file" "Rules that apply"
+  echo "decisions:"
+  proposal_show "$file" "Decisions"
+  echo "open:"
+  proposal_show "$file" "Open questions"
+  echo "slices:"
+  slices=$(proposal_slice_blocks "$file")
+  if [[ -z "$slices" ]]; then echo none; else printf '%s\n' "$slices"; fi
+}
+
+# Last decision's Decision and Why lines, one per line. Empty when there is none.
+slice_last_decision() {
+  local dir="$1"
+  [[ -f "$dir/decisions.md" ]] || return 0
+  awk '
+    /^## / { d = ""; w = "" }
+    /^- \*\*Decision:\*\*/ { sub(/^- \*\*Decision:\*\* /, ""); d = $0 }
+    /^- \*\*Why:\*\*/ { sub(/^- \*\*Why:\*\* /, ""); w = $0 }
+    END { printf "%s\n%s\n", d, w }
+  ' "$dir/decisions.md"
+}
+
+card_clip() {
+  local s="$1" n="$2"
+  (( ${#s} > n )) && s="${s:0:n}..."
+  printf '%s' "$s"
+}
+
+# The lead's only slice evidence on a wake. The study (current state, impact
+# map, assumptions) and the slice logs stay out: that re-read is the token cost.
+fleet_card() {
+  local record="$1" rows proposal n cat base target wt dir fields rec why merged_n commits question retargeted
+  rows=$(fleet_rows "$record") || exit 1
+  proposal=$(jq -r .proposal "$record")
+  echo "evidence: this card only; do not read the study sections or a slice log"
+  printf 'proposal: %s\n' "$proposal"
+  jq -r '
+    "running: \(map(select(.category == "running")) | length) pending: \(map(select(.category == "pending")) | length) gated: \(map(select(.category == "gated")) | length)"
+  ' <<<"$rows"
+  if jq -e 'any(.[]; .category == "input")' >/dev/null <<<"$rows"; then
+    echo "verdict: $(proposal_verdict_line "$proposal")"
+    echo "rules:"
+    proposal_show "$proposal" "Rules that apply"
+    echo "decisions:"
+    proposal_show "$proposal" "Decisions"
+  fi
+  while IFS= read -r row; do
+    [[ -n "$row" ]] || continue
+    n=$(jq -r .slice <<<"$row")
+    cat=$(jq -r .category <<<"$row")
+    base=$(jq -r '.base // ""' <<<"$row")
+    target=$(jq -r '.target // ""' <<<"$row")
+    merged_n=$(jq -r --arg b "$base" '.[] | select(.category == "merged" and .branch == $b) | .slice' <<<"$rows" | head -1)
+    retargeted=0
+    if [[ "$cat" == "input" || "$cat" == "ready" ]] && [[ -n "$merged_n" && "$base" != "$target" ]]; then
+      echo "slice-$n $cat action: retarget"
+      printf 'base: %s\ntarget: %s\n' "$base" "$target"
+      retargeted=1
+      [[ "$cat" == "input" ]] || continue
+    elif [[ "$cat" == "ready" || "$cat" == "merged" ]]; then
+      echo "slice-$n $cat action: next"
+      continue
+    elif [[ "$cat" == "finished" ]]; then
+      commits=$(jq -r '.commits // ""' <<<"$row")
+      if [[ "$commits" == "0" ]]; then
+        echo "slice-$n finished action: next"
+      else
+        echo "slice-$n finished action: ask"
+        printf 'branch: %s\ncommits: %s\n' "$(jq -r '.branch // ""' <<<"$row")" "$commits"
+      fi
+      continue
+    elif [[ "$cat" == "stalled" ]]; then
+      echo "slice-$n stalled action: tell the user"
+      printf 'attach: %s\n' "$(fleet_attach "$record" "$n")"
+      continue
+    elif [[ "$cat" != "input" ]]; then
+      continue
+    fi
+    [[ "$retargeted" == 1 ]] || echo "slice-$n input"
+    question=$(jq -r '.question // ""' <<<"$row")
+    printf 'question: %s\n' "$(card_clip "${question:-missing}" 300)"
+    rec=""; why=""
+    wt=$(jq -r --arg n "$n" '.slices[$n].worktree // ""' "$record")
+    if [[ -n "$wt" && -d "$wt" ]]; then
+      dir=$(cd "$wt" && shepherd_dir 2>/dev/null) || dir=""
+      if [[ -n "$dir" ]]; then
+        fields=$(slice_last_decision "$dir")
+        rec=${fields%%$'\n'*}
+        why=${fields#*$'\n'}
+        why=${why%%$'\n'*}
+      fi
+    fi
+    case "$rec" in
+      "recommendation: "*) rec="${rec#recommendation: }" ;;
+      *) rec="" ;;
+    esac
+    if [[ -n "$rec" && "$why" == *"checked:"* ]]; then
+      printf 'recommendation: %s\nwhy: %s\n' "$(card_clip "$rec" 300)" "$(card_clip "$why" 400)"
+      [[ "$retargeted" == 1 ]] || echo "action: accept unless a rule or decision above forbids this recommendation"
+    else
+      [[ "$retargeted" == 1 ]] || echo "recommendation: missing"
+      [[ "$retargeted" == 1 ]] || echo "action: ask"
+    fi
+  done < <(jq -c '.[] | select(.category == "ready" or .category == "merged" or .category == "input" or .category == "stalled" or .category == "finished")' <<<"$rows")
+}
+
+# Appends one Decisions row from the answer file (line 1 decision, line 2 why)
+# so the lead does not open the proposal to record it.
+fleet_note() {
+  local record="$1" n="$2" file="$3" proposal decision why row
+  [[ -n "$n" && -f "$file" ]] || die "fleet note <slice> <file>"
+  proposal=$(jq -r .proposal "$record")
+  [[ -f "$proposal" ]] || die "proposal $proposal is gone"
+  decision=$(sed -n '1p' "$file" | tr '|' '/')
+  why=$(sed -n '2p' "$file" | tr '|' '/')
+  [[ -n "$decision" ]] || die "fleet note: the file is empty"
+  [[ -n "$why" ]] || why="proposal rules and decisions do not forbid it"
+  decision=$(card_clip "$decision" 200)
+  why=$(card_clip "$why" 200)
+  row="| $decision | $why | fleet card slice-$n |"
+  ROW="$row" awk '
+    BEGIN { row = ENVIRON["ROW"]; seen = 0; in_d = 0; buf = "" }
+    $0 == "## Decisions" { seen = 1; in_d = 1; buf = $0 "\n"; next }
+    in_d && /^## / { printf "%s%s\n", buf, row; in_d = 0; buf = ""; print; next }
+    in_d { buf = buf $0 "\n"; next }
+    { print }
+    END {
+      if (in_d) printf "%s%s\n", buf, row
+      else if (!seen) printf "\n## Decisions\n\n| Decision | Why | Settled by |\n|---|---|---|\n%s\n", row
+    }
+  ' "$proposal" >"$proposal.note" && mv "$proposal.note" "$proposal" || { rm -f "$proposal.note"; die "cannot write $proposal"; }
+  echo "noted slice-$n"
+}
+
 cmd_fleet() {
   local sub="$1" slug="" record
   shift
@@ -519,19 +709,21 @@ cmd_fleet() {
   [[ "$sub" == gate ]] && { fleet_gate "$@"; return; }
   if [[ "$1" == "--fleet" ]]; then slug="$2"; shift 2; fi
   case "$sub" in
-    status|wait|next|answer|stop|lead|base|logs|attach|bind) record=$(fleet_record "$slug") || exit 1 ;;
+    status|wait|next|card|answer|note|stop|lead|base|logs|attach|bind) record=$(fleet_record "$slug") || exit 1 ;;
   esac
   case "$sub" in
     status) fleet_status "$record" "$1" ;;
     wait) [[ "$1" == "--timeout" ]] && shift; fleet_wait "$record" "$1" ;;
     next) fleet_next "$record" ;;
+    card) fleet_card "$record" ;;
     answer) fleet_answer "$record" "$@" ;;
+    note) fleet_note "$record" "$@" ;;
     stop) fleet_stop "$record" ;;
     lead) fleet_lead "$record" "$1" ;;
     base) fleet_set_base "$record" "$@" ;;
     logs) fleet_logs "$record" "$@" ;;
     attach) fleet_attach "$record" "$1" ;;
     bind) fleet_bind "$record" "$@" ;;
-    *) die "fleet start <proposal> [--max N] | status [--json] | wait [--timeout S] | next | answer N FILE | base N BRANCH | logs N [--tail N] | attach N | bind N REF | stop | lead PHASE (each takes --fleet SLUG after it) | self | gate [--timeout S]" ;;
+    *) die "fleet start <proposal> [--max N] | status [--json] | wait [--timeout S] | next | card | answer N FILE | note N FILE | base N BRANCH | logs N [--tail N] | attach N | bind N REF | stop | lead PHASE (each takes --fleet SLUG after it) | self | gate [--timeout S]" ;;
   esac
 }
