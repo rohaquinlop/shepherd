@@ -16,7 +16,7 @@ commands, and a variable holding `bash <path>` breaks in zsh). Run it from the r
 
 ```
 init [--issue N] [--pr N] [--jira KEY] [--url URL] [--target BRANCH]
-dir | status | get KEY | set KEY=VALUE | set KEY:=JSON ...
+dir | status | next | get KEY | set KEY=VALUE | set KEY:=JSON ...
 branch-name --summary TEXT [--ref REF] [--type fix|feat|docs|refactor] [--apply]
 decision --title TEXT --decision TEXT --why TEXT [--source URL]
 source FILE[#slice-N]
@@ -43,6 +43,21 @@ Work stops only at one of these points. Each one sets a phase that lets the turn
 | A decision only the user can make (see *Interrupts*) | `waiting_user` |
 | The PR is merge-ready and `after_done` is `wait_merge` (a background wait wakes you) | `waiting_merge` |
 | The PR is merge-ready, or study shows there is nothing to implement | `done` |
+
+Every turn, run `$SHEPHERD next` and do only that action, then run it again.
+
+| action | where |
+|---|---|
+| `start` | stage 0 |
+| `study` | stage 1. Read the brief and the decisions |
+| `implement` | stage 2. Read the brief |
+| `commit`, `policy-base add`, `review-start` | stage 3, that step only. `review-start --verify` is the verify call |
+| `triage-review` | stage 3 step 6, then step 7 |
+| `push` | stage 4. `pr: none` means open the PR |
+| `triage` | stage 6 |
+| `wait` | end the turn. On wake, do the `wake:` line, then `next` |
+| `ask` | Interrupts. The question is the `question:` line |
+| `stop` | stage 8 if you have not reported; otherwise stop |
 
 In any other phase the Stop hook sends you back to work. Do not ask the user for things you can
 settle yourself: reading code, running checks, choosing between two equivalent fixes, retrying a
@@ -80,8 +95,9 @@ Before every phase change, run `$SHEPHERD set phase=<phase>`.
   active proposal, stop: its guard blocks every edit. Tell the user to finish it with
   `shepherd:diagnose` or `shepherd:propose` (which ends it), or to run `$SHEPHERD diagnose end` or
   `$SHEPHERD propose end`.
-- If `$SHEPHERD status` succeeds, this branch already has state: read `brief.md` and
-  `decisions.md` in the state dir, then continue from the recorded phase. Do not redo finished stages.
+- If `$SHEPHERD status` succeeds, this branch already has state: run `$SHEPHERD next` and do
+  that action. Do not redo finished stages. Read `brief.md` and `decisions.md` only when the action
+  is `study` or `implement`.
 - Otherwise parse the argument as `sources.md` in this skill's base directory says.
 - Pick the branch with
   `$SHEPHERD branch-name --apply --summary "<short summary>" [--ref <issue number or Jira key>] --type <fix|feat|docs|refactor>`.
@@ -186,20 +202,12 @@ Run before every push, unless the delta is exempt (see `exempt.md` in this skill
    - Escalation: if the call returned a `DECISION:` line, or a valid finding on scope, public API,
      or design (rubric items 1–2, or plan items 1–3), pass `--escalate "<that finding in one line>"` to the next `review-start` in this
      round (or plan review). It is the only way the next call runs on Opus.
-7. Then:
-   Check these in order and take the first that applies:
-   - `current at <sha>`, or every finding dismissed with evidence and nothing changed →
-     `$SHEPHERD clear --reviewed`.
-   - Every fix since the reviewed commit falls in one exempt class (`exempt.md`) → `$SHEPHERD clear
-     --exempt <class> --reason "<the check and its result>"`. Do not spend a review on it. This
-     does not apply once the budget is spent: fixes to the last call's findings go to the verify
-     call.
-   - Fixes made and budget left → back to step 3 with `--findings`.
-   - Budget spent → fix the last findings, rerun checks, commit, `$SHEPHERD review-start --verify`,
-     then steps 4–6 with `--findings`. `current at <sha>` → `$SHEPHERD clear --reviewed`. Findings
-     left → interrupt: start a new round (`$SHEPHERD review-round --user --reason "<the user's
-     answer>"`), or accept the tree as is (`$SHEPHERD clear --remediated --reason "<the user's
-     answer>"`). If the user wants the verify call's findings fixed, that fix needs a new round.
+7. Run `$SHEPHERD next` and do that action. On `triage-review`, take the first that applies:
+   `current at <sha>` or every finding dismissed → `$SHEPHERD clear --reviewed`. An exempt delta
+   (`exempt.md`) → `$SHEPHERD clear --exempt`. Do not exempt a fix to the last call once the budget
+   is spent. `verify: spent` with findings still open → interrupt: a new round, or
+   `$SHEPHERD clear --remediated --reason "<the user's answer>"`. A fix the user wants after that
+   needs a new round.
 8. `$SHEPHERD policy-base remove`.
 
 When the user asks to re-run reviews, record their words with `$SHEPHERD decision`, run
