@@ -39,7 +39,7 @@ For a goal bigger than one PR (an idea, an issue, a whole Jira story), start wit
 /shepherd:lead <goal, issue, Jira key, or docs/proposals/<file>.md>
 ```
 
-propose (slices with dependencies and files) → `shepherd.sh fleet start` (one `/shepherd:run` session per ready slice, each in its own worktree, stacked on its dependency's branch) → background `fleet wait` (starts the slices a ready or merged slice unblocks, and wakes the lead only for a judgment) → settle each slice's question from evidence, or ask you → report the merge queue
+propose, in its own session (the lead keeps a bounded card: verdict, rules, decisions, slice acceptance) → `shepherd.sh fleet start` (one `/shepherd:run` session per ready slice, each in its own worktree, stacked on its dependency's branch) → background `fleet wait` (starts the slices a ready or merged slice unblocks, and wakes the lead only for a judgment) → `fleet card` settles a slice question when no printed rule or decision forbids the slice's recommendation, or asks you → start unblocked slices → report the merge queue
 
 The lead never implements or merges. Slice sessions run in the background with your permission mode, so they need the allowlist below, or they stall on a prompt; `shepherd.sh fleet status` shows a stalled slice, and `shepherd.sh fleet attach N` prints the command that opens it. Slices run where the lead runs, so they use the same account. From the CLI, each slice is a background session (`claude --bg`); watch them with `claude agents`. From the desktop app, `fleet start` prints every slice instead, and the lead starts each as an app session in its worktree in its first turn and records it with `fleet bind N <session-ref>` (the app starts sessions only on the user's turn); a slice that cannot run yet waits in its session on `fleet gate` until `fleet next` opens its gate on its base, and only a slice added by a re-plan needs a new session; the slices show live in the app sidebar, `fleet status` reads them from their shepherd state, and `fleet answer` prints the answer for the lead to send. The first line of `fleet status` says where to watch. The dependency and file rules are the same in both modes. The lead's Stop hook and resume note follow the session that last set its phase; after `/clear` or a restart, run `/shepherd:lead <proposal>` again to resume.
 
@@ -81,7 +81,7 @@ Each generated skill ships a `verify.json` beside its `SKILL.md`: `kind` (`app` 
 | `skills/run` | The playbook. Claude follows it in your main session and writes the code there. It runs the project's verify skills that cover the changed files and hands their evidence to the reviewer. |
 | `skills/diagnose` | Finds and proves a root cause, writes it to `docs/diagnoses/`. Never fixes. |
 | `skills/propose` | Checks whether an idea is possible, writes a verdict, options, and slices to `docs/proposals/`. Never implements. |
-| `skills/lead` | Coordinates a goal: proposes slices, runs them in parallel through the fleet commands, settles their questions, reports the merge queue. Never implements or merges. |
+| `skills/lead` | Coordinates a goal: a separate session proposes slices, the lead runs them in parallel through the fleet commands, settles a question from `fleet card` or asks you, reports the merge queue. Never implements or merges. |
 | `lib/fleet.sh` | `shepherd.sh fleet`: starts a background session per ready slice in its own worktree (or prepares it for an app session), tracks status from `claude agents`, shepherd state, and `gh`, and wakes the lead on changes. Runs every `claude` call. No model calls. |
 | `skills/verify` | Writes a project-local verify skill that drives the real app (`app`) or formally checks one property (`formal`), proves it once, and keeps it in line with the code (`maintain`). Never edits product code in your work tree. |
 | `skills/followup` | Parks a verified, out-of-scope side issue as a GitHub issue or Jira draft, after your yes. Never widens the current change. |
@@ -103,6 +103,7 @@ The hooks do nothing on branches without shepherd state (except the Stop and Ses
 - A new round starts with each comment or CI fix round on the PR, or when you ask shepherd to re-run reviews (`shepherd.sh review-round --user --reason "..."`).
 - Small deltas such as formatter output, test-only fixes, and clean merges skip re-review.
 - CI and hosted review are waited on by background commands, not by polling turns.
+- A lead does not study the repo. `propose-session` runs that study in its own session and returns a bounded card. Each wake reads `fleet card` (the question, the slice's recommendation, and the proposal's rules and decisions), not the study and not the slice log.
 
 ## When it interrupts you
 

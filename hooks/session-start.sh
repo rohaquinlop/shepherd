@@ -25,7 +25,7 @@ if shepherd_diagnose_active; then
 fi
 
 if lead=$(fleet_lead_record "$(jq -r '.session_id // empty' <<<"$input")"); then
-  context+="A shepherd lead is active in this checkout for fleet '$(jq -r .slug "$lead")' (phase: $(jq -r .lead.phase "$lead")). Resume it with the shepherd:lead skill: read $(jq -r .proposal "$lead"), then run \`$cli fleet status --fleet $(jq -r .slug "$lead")\`.
+  context+="A shepherd lead is active in this checkout for fleet '$(jq -r .slug "$lead")' (phase: $(jq -r .lead.phase "$lead")). Resume it with the shepherd:lead skill. Run \`$cli fleet card --fleet $(jq -r .slug "$lead")\` and act on that card. Do not read the proposal's study or a slice log.
 "
 fi
 
