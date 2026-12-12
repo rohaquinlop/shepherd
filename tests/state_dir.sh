@@ -24,6 +24,14 @@ ok "help lists every header line" '[[ $rc -eq 2 && "$(tail -1 <<<"$help")" == " 
 out=$(sh "$T/a" diagnose start --slug probe)
 scr=$(sed -n 's/^scratch: //p' <<<"$out")
 ok "diagnose under git dir" '[[ -f "$T/a/.git/shepherd/_diagnose/active.json" && "$scr" == "$T/a/.git/shepherd/_diagnose/scratch/probe" && -d "$scr" ]]'
+echo 'echo hi' > "$T/probe.sh"
+ok "scratch copies a file into the scratch dir" '[[ "$(sh "$T/a" scratch "$T/probe.sh")" == "$scr/probe.sh" && "$(cat "$scr/probe.sh")" == "echo hi" ]]'
+echo criteria > "$T/brief-src.md"
+ok "brief installs a file from outside the state dir" '[[ "$(sh "$T/a" brief "$T/brief-src.md")" == "$d/brief.md" && "$(cat "$d/brief.md")" == criteria ]]'
+echo 'the plan' > "$T/plan-src.md"
+ok "plan installs a file from outside the state dir" '[[ "$(sh "$T/a" plan "$T/plan-src.md")" == "$d/plan.md" && "$(cat "$d/plan.md")" == "the plan" ]]'
+: > "$T/empty.md"
+ok "brief refuses an empty file" '! sh "$T/a" brief "$T/empty.md" >/dev/null 2>&1 && [[ "$(cat "$d/brief.md")" == criteria ]]'
 guard() { jq -n --arg cwd "$1" --arg f "$2" '{cwd:$cwd, tool_name:"Write", tool_input:{file_path:$f}}' | bash "$HOOKS/diagnose-guard.sh"; }
 ok "guard allows scratch" '[[ -z "$(guard "$T/a" "$scr/p.sh")" ]]'
 ok "guard denies src" 'guard "$T/a" "$T/a/src.c" | grep -q deny'

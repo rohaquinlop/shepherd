@@ -39,7 +39,7 @@ For a goal bigger than one PR (an idea, an issue, a whole Jira story), start wit
 /shepherd:lead <goal, issue, Jira key, or docs/proposals/<file>.md>
 ```
 
-propose (slices with dependencies and files) → `shepherd.sh fleet start` (one `/shepherd:run` session per ready slice, each in its own worktree, stacked on its dependency's branch) → background `fleet wait` → settle each slice's question from evidence, or ask you → start unblocked slices → report the merge queue
+propose, in its own session (the lead keeps a bounded card: verdict, rules, decisions, slice acceptance) → `shepherd.sh fleet start` (one `/shepherd:run` session per ready slice, each in its own worktree, stacked on its dependency's branch) → background `fleet wait` (starts the slices a ready or merged slice unblocks, and wakes the lead only for a judgment) → `fleet card` settles a slice question when no printed rule or decision forbids the slice's recommendation, or asks you → start unblocked slices → report the merge queue
 
 The lead never implements or merges. Slice sessions run in the background with your permission mode, so they need the allowlist below, or they stall on a prompt; `shepherd.sh fleet status` shows a stalled slice, and `shepherd.sh fleet attach N` prints the command that opens it. Slices run where the lead runs, so they use the same account. From the CLI, each slice is a background session (`claude --bg`); watch them with `claude agents`. From the desktop app, `fleet start` prints every slice instead, and the lead starts each as an app session in its worktree in its first turn and records it with `fleet bind N <session-ref>` (the app starts sessions only on the user's turn); a slice that cannot run yet waits in its session on `fleet gate` until `fleet next` opens its gate on its base, and only a slice added by a re-plan needs a new session; the slices show live in the app sidebar, `fleet status` reads them from their shepherd state, and `fleet answer` prints the answer for the lead to send. The first line of `fleet status` says where to watch. The dependency and file rules are the same in both modes. The lead's Stop hook and resume note follow the session that last set its phase; after `/clear` or a restart, run `/shepherd:lead <proposal>` again to resume.
 
@@ -81,7 +81,7 @@ Each generated skill ships a `verify.json` beside its `SKILL.md`: `kind` (`app` 
 | `skills/run` | The playbook. Claude follows it in your main session and writes the code there. It runs the project's verify skills that cover the changed files and hands their evidence to the reviewer. |
 | `skills/diagnose` | Finds and proves a root cause, writes it to `docs/diagnoses/`. Never fixes. |
 | `skills/propose` | Checks whether an idea is possible, writes a verdict, options, and slices to `docs/proposals/`. Never implements. |
-| `skills/lead` | Coordinates a goal: proposes slices, runs them in parallel through the fleet commands, settles their questions, reports the merge queue. Never implements or merges. |
+| `skills/lead` | Coordinates a goal: a separate session proposes slices, the lead runs them in parallel through the fleet commands, settles a question from `fleet card` or asks you, reports the merge queue. A slice that fits in the lead session can be implemented there. Never merges. |
 | `lib/fleet.sh` | `shepherd.sh fleet`: starts a background session per ready slice in its own worktree (or prepares it for an app session), tracks status from `claude agents`, shepherd state, and `gh`, and wakes the lead on changes. Runs every `claude` call. No model calls. |
 | `skills/verify` | Writes a project-local verify skill that drives the real app (`app`) or formally checks one property (`formal`), proves it once, and keeps it in line with the code (`maintain`). Never edits product code in your work tree. |
 | `skills/followup` | Parks a verified, out-of-scope side issue as a GitHub issue or Jira draft, after your yes. Never widens the current change. |
@@ -99,10 +99,12 @@ The hooks do nothing on branches without shepherd state (except the Stop and Ses
 
 - No orchestrator relays work: the main session implements.
 - The reviewer gets a bundle (brief, diff or plan, PR discussion), not the conversation.
-- At most 3 pre-push reviews per round (1 per round once the PR exists), plus one verify call that checks fixes to the last round's findings, and at most 2 plan design reviews for a complex task. The first runs on Haiku, and so does every call once the PR exists, every call in a later round, and every verify call. Later calls in round 1 before the PR, and plan call 2, run on Sonnet. A call runs on Opus only when the previous call returned a `DECISION:` or a scope, public API, or design finding (`review-start --escalate`); `review-start` prints the model and records it in `decisions.md`.
+- One review of the finished diff per round, plus one retry (1 once the PR exists). A plan review is optional, not a step. The first call runs on Haiku, and so does every call once the PR exists and every call in a later round. A later call in round 1 before the PR runs on Sonnet. A call runs on Opus only when the previous call returned a `DECISION:` or a scope, public API, or design finding (`review-start --escalate`); `review-start` prints the model and records it in `decisions.md`.
 - A new round starts with each comment or CI fix round on the PR, or when you ask shepherd to re-run reviews (`shepherd.sh review-round --user --reason "..."`).
 - Small deltas such as formatter output, test-only fixes, and clean merges skip re-review.
 - CI and hosted review are waited on by background commands (`shepherd.sh wait-ci`, `wait-review`), not by polling turns. `wait-ci` prints only failing checks.
+- A lead does not study the repo. `propose-session` runs that study in its own session and returns a bounded card. Each wake reads `fleet card` (the question, the slice's recommendation, and the proposal's rules and decisions), not the study and not the slice log.
+- A run does not follow a stage list. While the phase is study or implement, `shepherd.sh next` says `work` and the model chooses how. The command still decides the push gate, and after that it prints the push, the CI watch, the triage, and the done report. A resumed session runs `next` instead of reloading the brief and the state file.
 
 ## When it interrupts you
 
@@ -110,10 +112,10 @@ shepherd decides by default. A choice is settled when the repo's rules, the sour
 
 It stops only for:
 
-- A design, API, or behavioral choice that nothing above settles, including one in a complex task's plan. A complex task whose plan review is clean and whose choices are all settled goes straight to implementation. The plan stays out of git.
+- A design, API, or behavioral choice that nothing above settles. The plan stays out of git.
 - A Jira story it cannot fetch (no Jira MCP or CLI): it asks you to paste it.
 - A claim it cannot reproduce here (credentials, VPN, a cluster).
-- Findings left after the verify call on the last round's fixes: start a new round, or accept the tree as is.
+- The review budget is spent and the last review does not cover HEAD: start a new round, or accept the tree as is.
 - An empty repository (no commits, no default branch): it asks once to run the bootstrap command it prints (an empty initial commit on the target branch and a push).
 - The PR is merge-ready. It never merges.
 
@@ -163,7 +165,7 @@ Add your repo's check commands (`uv run pytest:*`, `make lint:*`, ...). The pre-
 {
   "target_branch": "main",
   "verify": ["uv run ruff check", "uv run ty check", "uv run pytest {tests}"],
-  "max_reviews": 3,
+  "max_reviews": 2,
   "hosted_reviewers": ["coderabbitai"]
 }
 ```
@@ -183,9 +185,9 @@ A Jira-based work repo:
 |---|---|---|
 | `target_branch` | Branch PRs target and reviews read rules from | `origin/HEAD` |
 | `verify` | Targeted checks; `{tests}` and `{changed_files}` are filled per change | commands in the repo's `CLAUDE.md`/`AGENTS.md` |
-| `max_reviews` | Pre-push review budget per round | `3` |
+| `max_reviews` | Reviews of the finished diff per round, including one retry | `2` |
 | `max_reviews_after_pr` | Review budget for each round that starts once the PR exists | `1` |
-| `max_plan_reviews` | Plan design reviews for a complex task, separate from `max_reviews` | `2` |
+| `max_plan_reviews` | Optional plan reviews, separate from `max_reviews`. Not a required step | `2` |
 | `hosted_reviewers` | Bot or user logins whose PR reviews shepherd waits for | none |
 | `bundle_context_lines` | Line cap for the full branch diff a follow-up bundle adds as context (omitted when the new diff covers the branch) | `400` |
 | `branch_pattern` | Branch name; `{type}`, `{ref}`, `{KEY}`, `{number}`, `{slug}`. Also renames a fresh branch a harness created for a new worktree (no commits, no upstream) | `{type}/{ref}-{slug}` |

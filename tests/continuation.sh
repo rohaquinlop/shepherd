@@ -124,7 +124,7 @@ ok "the bootstrap command makes branch-name work" \
 # 6. docs
 ok "README documents after_done" 'grep -q "^| \`after_done\` |" "$REPO/README.md"'
 ok "skill waits for a merge only when after_done is wait_merge" 'grep -q "^4\. If \`after_done\` in \`.claude/shepherd.json\` is \`wait_merge\`" "$REPO/skills/run/SKILL.md"'
-ok "skill runs wait-ci in the background" 'grep -q "wait-ci\` \*\*as a background command\*\*" "$REPO/skills/run/SKILL.md"'
+ok "skill runs wait-ci in the background" 'grep -qF "in the background: \`\$SHEPHERD wait-ci\`" "$REPO/skills/run/SKILL.md"'
 ok "skill runs wait-merge in the background" 'grep -q "wait-merge\` \*\*as a background command\*\*" "$REPO/skills/run/SKILL.md"'
 
 echo "pass=$pass fail=$fail"; git -C "$T/r" worktree remove --force "$W"; rm -rf "$T"

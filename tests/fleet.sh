@@ -219,7 +219,7 @@ ok "external answer prints the answer instead of resuming" '[[ "$(sh "$E" fleet 
 ok "logs and attach refuse an external slice" '! sh "$E" fleet logs 1 2>/dev/null && ! sh "$E" fleet attach 1 2>/dev/null'
 ok "stop names external slices and runs no claude" '[[ "$(sh "$E" fleet stop | wc -l | xargs)" == 5 ]]'
 git -C "$(ewt 1)" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
-slice_done "$E"; sh "$E" fleet wait --timeout 0 >/dev/null
+slice_done "$E"
 enext=$(sh "$E" fleet next)
 ok "next opens a stacked gated slice on its dependency and prints no start line" '[[ "$enext" == "opened slice-2 on fleet/plan/slice-1" && "$(git -C "$(ewt 2)" rev-parse HEAD)" == "$(git -C "$(ewt 1)" rev-parse HEAD)" && "$(gates "$E")" == "open open closed open closed" ]]'
 ok "an opened gate releases its session with the base" '[[ "$(gate_rc "$(ewt 2)")" == "gate open: base fleet/plan/slice-1 rc=0" ]]'
@@ -249,6 +249,136 @@ sh "$H" fleet next >/dev/null
 ok "a finished slice with commits frees its slot but blocks dependents and overlaps" '[[ "$(picked "$H")" == '"'"'[{"k":"1","b":"main"},{"k":"4","b":"main"}]'"'"' ]]'
 : > "$FAKE/claude.log"
 ok "logs refuses a bad --tail before calling claude" '! sh "$A" fleet logs 1 --tail x 2>/dev/null && ! grep -q "	logs " "$FAKE/claude.log"'
+
+printf '### slice-1: x\n- **Depends on:** none\n' > "$T/nofiles.md"
+NF="$T/nofiles"; repo "$NF"
+ok "start refuses a slice with no Files line" '! sh "$NF" fleet start "$T/nofiles.md" 2>/dev/null && [[ ! -e "$NF/.git/shepherd/_fleet/nofiles.json" ]]'
+
+S="$T/study"; repo "$S"
+mkdir -p "$S/docs/proposals"
+cat > "$S/docs/proposals/2026-01-01-old.md" <<'EOF'
+# Proposal: old
+- **Verdict:** feasible
+## Idea
+old
+## Current state
+UNIQUE_CURRENT_STATE_SHOULD_NOT_LEAK
+EOF
+goal="$T/goal.txt"; echo "add a helper" > "$goal"
+out=$(sh "$S" propose-session "$goal" --timeout 0); rc=$?
+ok "an already-final proposal is not a new study" '[[ $rc -eq 3 && "$out" == "no proposal after 0s" ]]'
+(sleep 1
+  cat > "$S/docs/proposals/2026-12-08-idea.md" <<'EOF'
+# Proposal: idea
+- **Verdict:** feasible
+## Idea
+ship it
+## Rules that apply
+- keep the helper (CLAUDE.md)
+## Current state
+UNIQUE_CURRENT_STATE_SHOULD_NOT_LEAK
+## Decisions
+| Decision | Why | Settled by |
+|---|---|---|
+| keep the helper | pattern | a.py |
+## Slices
+### slice-1: one
+- **Depends on:** none
+- **Files:** `a.sh`
+| 1 | helper stays | `a.sh` fails before |
+EOF
+) &
+out=$(sh "$S" propose-session "$goal" --timeout 5); rc=$?; wait
+ok "propose-session returns a card and not the study" '[[ $rc -eq 0 && "$out" == *"verdict: feasible"* && "$out" == *"keep the helper (CLAUDE.md)"* && "$out" == *"### slice-1: one"* && "$out" != *UNIQUE_CURRENT_STATE_SHOULD_NOT_LEAK* ]]'
+ok "propose-card with no file is the newest finished write-up" '[[ "$(sh "$S" propose-card)" == *"PROPOSAL: $S/docs/proposals/2026-12-08-idea.md"* ]]'
+: > "$FAKE/forbidden.log"
+out=$(FAKE_NO_CLAUDE=1 CLAUDE_CODE_ENTRYPOINT=claude-desktop sh "$S" propose-session "$goal")
+ok "desktop propose-session prints a prompt and starts nothing" 'grep -qx "mode: external" <<<"$out" && grep -qx "prompt:" <<<"$out" && grep -qF "$goal" <<<"$out" && [[ ! -s "$FAKE/forbidden.log" ]]'
+
+Q="$T/card.md"
+cat > "$Q" <<'EOF'
+# Proposal: card
+- **Verdict:** feasible
+## Current state
+UNIQUE_CURRENT_STATE_SHOULD_NOT_LEAK
+## Rules that apply
+- keep the helper (CLAUDE.md)
+## Decisions
+| Decision | Why | Settled by |
+|---|---|---|
+| keep the helper | pattern | a.py |
+## Slices
+### slice-1: first
+- **Depends on:** none
+- **Files:** `a.sh`
+### slice-2: second
+- **Depends on:** slice-1
+- **Files:** `b.sh`
+EOF
+U="$T/card"; repo "$U"; sh "$U" fleet start "$Q" --max 1 >/dev/null
+cw() { jq -r --arg n "$1" '.slices[$n].worktree' "$U/.git/shepherd/_fleet/card.json"; }
+: > "$FAKE/claude.log"
+card=$(sh "$U" fleet card)
+ok "a running fleet card has counts and not the study" '[[ "$card" == *"running: 1 pending: 1 gated: 0"* && "$card" == *"stops_left:"* && "$card" == *"wait_budget_s: 1800"* && "$card" != *UNIQUE_CURRENT_STATE_SHOULD_NOT_LEAK* && "$card" != *"keep the helper"* ]]'
+ok "a card does not read slice logs" '! grep -q "	logs " "$FAKE/claude.log"'
+sh "$(cw 1)" init >/dev/null
+sh "$(cw 1)" set phase=waiting_user question=which-cache
+card=$(sh "$U" fleet card)
+ok "input with no recommendation asks" '[[ "$card" == *"slice-1 input"* && "$card" == *"question: which-cache"* && "$card" == *"recommendation: missing"* && "$card" == *"action: ask"* && "$card" == *"keep the helper (CLAUDE.md)"* && "$card" != *UNIQUE_CURRENT_STATE_SHOULD_NOT_LEAK* ]]'
+sh "$(cw 1)" decision --title unsettled --decision "recommendation: keep the helper" --why "options: helper | new. no record of the check"
+card=$(sh "$U" fleet card)
+ok "a recommendation without checked asks" '[[ "$card" == *"recommendation: missing"* && "$card" == *"action: ask"* ]]'
+sh "$(cw 1)" decision --title unsettled --decision "recommendation: keep the helper" --why "options: helper | new. checked: no rule settles it"
+card=$(sh "$U" fleet card)
+ok "a checked recommendation is an accept" '[[ "$card" == *"recommendation: keep the helper"* && "$card" == *"action: accept unless a rule or decision above forbids this recommendation"* ]]'
+printf 'keep the helper\nproposal rules and decisions do not forbid it\n' > "$T/note.txt"
+sh "$U" fleet note 1 "$T/note.txt" >/dev/null
+ok "note appends a decision without dropping the study" '[[ "$(grep -c UNIQUE_CURRENT_STATE_SHOULD_NOT_LEAK "$Q")" == 1 && "$(grep -c "fleet card slice-1" "$Q")" == 1 ]]'
+sh "$(cw 1)" set phase=done pr:=77
+echo OPEN > "$FAKE/pr-77"
+sh "$U" fleet next >/dev/null
+echo MERGED > "$FAKE/pr-77"
+sh "$(cw 2)" init >/dev/null
+sh "$(cw 2)" set phase=waiting_user question=which-cache
+sh "$(cw 2)" decision --title unsettled --decision "recommendation: keep the helper" --why "options: helper | new. checked: no rule settles it"
+card=$(sh "$U" fleet card)
+ok "a slice stacked on a merged base retargets" '[[ "$card" == *"slice-2 input action: retarget"* && "$card" == *"target: main"* && "$card" == *"recommendation: keep the helper"* && "$card" != *"action: accept"* && "$card" == *"slice-1 merged action: next"* ]]'
+sid=$(jq -r '.slices["2"].session' "$U/.git/shepherd/_fleet/card.json")
+jq --arg id "$sid" 'map(if .sessionId == $id then .state = "blocked" else . end)' "$FAKE/agents.json" > "$FAKE/agents.tmp" && mv "$FAKE/agents.tmp" "$FAKE/agents.json"
+sh "$(cw 2)" set phase=implement
+card=$(sh "$U" fleet card)
+ok "a stalled slice prints attach and not a log" '[[ "$card" == *"slice-2 stalled action: tell the user"* && "$card" == *"attach: claude attach ${sid:0:8}"* ]]'
+wait_rc() { { sh "$1" fleet wait --timeout 0; echo "rc=$?"; } | xargs; }
+M="$T/m"; repo "$M"; sh "$M" fleet start "$P" --max 3 >/dev/null; sh "$M" fleet wait --timeout 0 >/dev/null
+git -C "$(slice_wt "$M" 1)" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+slice_set "$M" 1 phase=done pr:=31
+ok "a slice turning ready starts its dependent and wait keeps waiting" '[[ "$(wait_rc "$M")" == "dispatched slice-2 on fleet/plan/slice-1 ("*") no fleet change after 0s rc=3" ]]'
+echo MERGED > "$FAKE/pr-31"
+ok "a merge runs fleet next and wait keeps waiting" '[[ "$(wait_rc "$M")" == "dispatched slice-3 on main ("*") no fleet change after 0s rc=3" ]]'
+slice_set "$M" 2 phase=done pr:=32
+ok "a ready slice stacked on a merged branch wakes the lead without next" '[[ "$(wait_rc "$M")" == "slice-2: running/- -> ready/done rc=0" ]]'
+mkdir "$T/p2"; printf '### slice-1: x\n- **Depends on:** none\n- **Files:** `a`\n### slice-2: y\n- **Depends on:** none\n- **Files:** `b`\n' > "$T/p2/plan.md"
+N="$T/n"; repo "$N"; sh "$N" fleet start "$T/p2/plan.md" >/dev/null; sh "$N" fleet wait --timeout 0 >/dev/null
+slice_set "$N" 1 phase=done pr:=41; quiet "$N"
+slice_set "$N" 2 phase=done pr:=42
+ok "the first time every slice is ready wakes the lead" '[[ "$(wait_rc "$N")" == "slice-2: running/- -> ready/done rc=0" ]]'
+echo MERGED > "$FAKE/pr-41"
+ok "a merge after the report stays quiet" 'quiet "$N"'
+echo MERGED > "$FAKE/pr-42"
+ok "the last merge wakes the lead" '[[ "$(wait_rc "$N")" == "slice-2: ready/done -> merged/done rc=0" ]]'
+
+printf '### slice-1: bottom\n- **Depends on:** none\n- **Files:** `a.sh`\n### slice-2: middle\n- **Depends on:** slice-1\n- **Files:** `a.sh`\n### slice-3: top\n- **Depends on:** slice-2\n- **Files:** `a.sh`\n' > "$T/chain.md"
+CH="$T/chain"; repo "$CH"; sh "$CH" fleet start "$T/chain.md" --max 3 >/dev/null
+crec="$CH/.git/shepherd/_fleet/chain.json"
+cwt() { jq -r --arg n "$1" '.slices[$n].worktree' "$crec"; }
+cset() { (cd "$(cwt "$1")" && bash "$CLI" init >/dev/null && bash "$CLI" set "${@:2}"); }
+cset 1 phase=done pr:=81
+sh "$CH" fleet next >/dev/null
+ok "a shared-file chain stacks the middle slice" '[[ "$(jq -r ".slices[\"2\"].base" "$crec")" == fleet/chain/slice-1 && "$(jq -r ".slices[\"3\"].session" "$crec")" == null ]]'
+git -C "$(cwt 2)" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+cset 2 phase=done pr:=82
+sh "$CH" fleet next >/dev/null
+ok "a ready transitive dependency does not keep the top slice gated" '[[ "$(jq -r ".slices[\"3\"].base" "$crec")" == fleet/chain/slice-2 && "$(git -C "$(cwt 3)" rev-parse HEAD)" == "$(git -C "$(cwt 2)" rev-parse HEAD)" ]]'
 
 echo "pass=$pass fail=$fail"; rm -rf "$T"
 (( fail == 0 ))
