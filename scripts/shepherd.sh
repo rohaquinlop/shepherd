@@ -349,6 +349,8 @@ cmd_acceptance() {
   local f name
   local -a files=()
   [[ $# -gt 0 ]] || die "acceptance needs the test files"
+  [[ -z "$(shepherd_get acceptance)" ]] \
+    || die "acceptance tests are already recorded; change them with a decision titled acceptance-change"
   for f in "$@"; do
     name=$(git ls-files --full-name -- "$f")
     [[ -n "$name" ]] && git rev-parse -q --verify "HEAD:$name" >/dev/null || die "$f is not committed at HEAD"
@@ -445,7 +447,7 @@ cmd_bundle() {
       printf -- '- %s\n' "${acceptance_files[@]}"
       echo
       echo '```diff'
-      git diff --no-ext-diff --no-textconv "$acceptance" "$head" -- "${acceptance_files[@]}"
+      git diff --no-ext-diff --no-textconv "$acceptance" "$head" -- "${acceptance_files[@]/#/:(top)}"
       echo '```'
     fi
     if [[ -n "$verified" ]]; then

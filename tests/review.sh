@@ -196,6 +196,7 @@ ok "bundle shows the acceptance files and their diff" \
 nx review-start >/dev/null
 ok "clear --reviewed refuses a changed acceptance file" '! nx clear --reviewed 2>/dev/null && [[ "$(nx get phase)" == review ]]'
 ok "next names the changed acceptance file" '[[ "$(nx next)" == *"action: work"* && "$(nx next)" == *t.sh* ]]'
+ok "acceptance refuses to record over a recorded set" '! nx acceptance t.sh 2>/dev/null && ! nx clear --reviewed 2>/dev/null'
 nx decision --title acceptance-change --decision "weaken t.sh" --why "planner" >/dev/null
 ok "an acceptance-change decision lets clear pass" 'nx clear --reviewed >/dev/null && [[ "$(nx get phase)" == push ]]'
 echo 'exit 2' >"$T/next/t.sh"; nxc again
