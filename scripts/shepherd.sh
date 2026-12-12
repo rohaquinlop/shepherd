@@ -39,6 +39,8 @@
 #   verify-skills [--changed]          list .claude/skills/*/verify.json as skill, kind, run (tab-separated);
 #                                      --changed keeps those whose covers match the branch diff, with
 #                                      `stale` when a covered file changed after synced_at
+#   usage [--fleet SLUG | --branch B] [--json]   token cost by role and model (transcripts, de-duplicated
+#                                      by message id) and review, CI, and hosted rounds (state.json, decisions.md)
 #   diagnose start --slug SLUG | status | end   diagnosis write-up, scratch dir, edit guard
 #   propose start --slug SLUG | status | end    proposal write-up, scratch dir, same edit guard
 #   propose-session FILE [--timeout S] study FILE in its own background session; print a bounded card
@@ -59,6 +61,7 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/state.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/fleet.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/usage.sh"
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXEMPT_CLASSES="format tests comments merge reviewed-tree lockfile"
@@ -1186,6 +1189,7 @@ case "$sub" in
   prove-fails) cmd_prove_fails "$@" ;;
   source-commit) cmd_source_commit "$@" ;;
   verify-skills) cmd_verify_skills "$@" ;;
+  usage) cmd_usage "$@" ;;
   diagnose|propose) guarded_session "$sub" "$@" ;;
   propose-session) cmd_propose_session "$@" ;;
   propose-card) cmd_propose_card "$@" ;;
