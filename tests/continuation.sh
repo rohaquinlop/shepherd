@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# After a merge-ready PR: wait-merge, after-merge, source-commit of a write-up,
-# and empty repositories, on throwaway repos with a local bare origin and a
-# stub `gh` that prints the PR state from a file.
+# After a push and a merge-ready PR: wait-ci, wait-merge, after-merge,
+# source-commit of a write-up, and empty repositories, on throwaway repos with a
+# local bare origin and a stub `gh` that prints the PR state from a file, or the
+# next check state from $T/ci.
 # usage: bash tests/continuation.sh [shepherd checkout]   (default: this checkout)
 set -u
 REPO="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"; CLI="$REPO/scripts/shepherd.sh"; HOOKS="$REPO/hooks"
@@ -10,9 +11,24 @@ ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass+1)); else echo "FAIL $1";
 commit() { git -C "$1" -c user.name=t -c user.email=t@t commit -q "${@:2}"; }
 sh() { (cd "$1" && shift && bash "$CLI" "$@"); }
 pr_state() { printf '%s\n' "$1" >"$T/pr-state"; }
+ci_seq() { rm -rf "$T/ci"; mkdir "$T/ci"; local i=0 c; for c in "$@"; do i=$((i+1)); printf '%s' "$c" >"$T/ci/$i"; done; }
 
 mkdir "$T/bin"
-printf '#!/bin/sh\ncat "%s/pr-state"\n' "$T" >"$T/bin/gh"; chmod +x "$T/bin/gh"
+cat >"$T/bin/gh" <<STUB
+#!/bin/sh
+if [ "\$2" = checks ]; then
+  [ -f "$T/ci-warn" ] && echo "A new release of gh is available" >&2
+  f=\$(ls "$T/ci" | head -n1); s=0
+  case "\$(cat "$T/ci/\$f")" in
+    "") echo "no checks reported on the 'x' branch" >&2; s=1 ;;
+    ERR) echo "HTTP 401: Bad credentials" >&2; s=1 ;;
+    *) cat "$T/ci/\$f" ;;
+  esac
+  [ "\$(ls "$T/ci" | wc -l)" -gt 1 ] && rm "$T/ci/\$f"; exit \$s
+fi
+cat "$T/pr-state"
+STUB
+chmod +x "$T/bin/gh"
 export PATH="$T/bin:$PATH"
 
 git init -q --bare "$T/origin.git"
@@ -28,6 +44,24 @@ sh "$T/r" set pr:=7
 pr_state MERGED; ok "wait-merge: merged exits 0" 'sh "$T/r" wait-merge --timeout 0 | grep -q "PR #7 merged"'
 pr_state CLOSED; sh "$T/r" wait-merge --timeout 0 >/dev/null; ok "wait-merge: closed exits 4" '[[ $? -eq 4 ]]'
 pr_state OPEN; sh "$T/r" wait-merge --timeout 0 >/dev/null; ok "wait-merge: open past timeout exits 3" '[[ $? -eq 3 ]]'
+
+# 1b. wait-ci
+ci() { printf '{"name":"%s","bucket":"%s","link":"https://ci/%s"}' "$1" "$2" "$1"; }
+wait_ci() { SHEPHERD_FLEET_INTERVAL=0 sh "$T/r" wait-ci "$@"; }
+ci_seq "" "[$(ci t pending)]" "[$(ci t pass)]"
+wait_ci --timeout 5 >"$T/out"
+ok "wait-ci: waits through no checks and pending, then exits 0" '[[ $? -eq 0 ]] && grep -q "CI green on PR #7" "$T/out" && [[ "$(ls "$T/ci")" == 3 ]]'
+touch "$T/ci-warn"; ci_seq "[$(ci t pass)]"; wait_ci --timeout 0 >"$T/out" 2>&1
+ok "wait-ci: a gh notice on stderr does not break the JSON" '[[ $? -eq 0 ]] && grep -q "CI green" "$T/out"'
+rm "$T/ci-warn"
+ci_seq "[$(ci a pass),$(ci b fail),$(ci c cancel),$(ci d skipping)]"
+wait_ci --timeout 0 >"$T/out"; ok "wait-ci: red exits 1" '[[ $? -eq 1 ]]'
+ok "wait-ci: prints only failing and cancelled checks" 'grep -q "https://ci/b" "$T/out" && grep -q "https://ci/c" "$T/out" && ! grep -qE "ci/a|ci/d" "$T/out"'
+ci_seq ""; wait_ci --timeout 0 >"$T/out"; ok "wait-ci: no checks past timeout exits 3" '[[ $? -eq 3 ]] && grep -q "no checks registered" "$T/out"'
+ci_seq "[]"; wait_ci --timeout 0 >"$T/out"; ok "wait-ci: an empty check list past timeout says no checks" '[[ $? -eq 3 ]] && grep -q "no checks registered" "$T/out"'
+ci_seq "[$(ci t pending)]"; wait_ci --timeout 0 >"$T/out"; ok "wait-ci: pending past timeout exits 3" '[[ $? -eq 3 ]] && grep -q "still pending" "$T/out"'
+ci_seq ERR; wait_ci --timeout 5 >"$T/out" 2>&1
+ok "wait-ci: a gh error exits 2 with the error, not as no checks" '[[ $? -eq 2 ]] && grep -q "Bad credentials" "$T/out" && ! grep -q "no checks registered" "$T/out"'
 
 # 2. waiting_merge lets the turn end; an active phase does not
 stop() { jq -n --arg d "$T/r" '{cwd:$d}' | bash "$HOOKS/stop.sh"; }
@@ -95,6 +129,7 @@ ok "the bootstrap command makes branch-name work" \
 # 6. docs
 ok "README documents after_done" 'grep -q "^| \`after_done\` |" "$REPO/README.md"'
 ok "skill waits for a merge only when after_done is wait_merge" 'grep -q "^4\. If \`after_done\` in \`.claude/shepherd.json\` is \`wait_merge\`" "$REPO/skills/run/SKILL.md"'
+ok "skill runs wait-ci in the background" 'grep -qF "in the background: \`\$SHEPHERD wait-ci\`" "$REPO/skills/run/SKILL.md"'
 ok "skill runs wait-merge in the background" 'grep -q "wait-merge\` \*\*as a background command\*\*" "$REPO/skills/run/SKILL.md"'
 
 echo "pass=$pass fail=$fail"; git -C "$T/r" worktree remove --force "$W"; rm -rf "$T"

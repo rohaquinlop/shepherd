@@ -30,6 +30,8 @@
 #   reply COMMENT_ID FILE | resolve THREAD_ID
 #   wait-review [--timeout SECONDS]    block until a new PR review or comment lands
 #   wait-merge [--timeout SECONDS]     block until the PR is merged (exit 0) or closed (exit 4)
+#   wait-ci [--timeout SECONDS]        block until the PR's checks exist and finish: exit 0 green, 1 red
+#                                      (prints only failing or cancelled checks), 2 gh error, 3 timeout
 #   after-merge                        once merged: fetch, switch to the target branch, fast-forward
 #   prove-fails -- TEST COMMAND        run the command on the merge base with only the branch's changed
 #                                      test files copied in; exit 0 if it fails there, 1 if it passes
@@ -37,6 +39,8 @@
 #   verify-skills [--changed]          list .claude/skills/*/verify.json as skill, kind, run (tab-separated);
 #                                      --changed keeps those whose covers match the branch diff, with
 #                                      `stale` when a covered file changed after synced_at
+#   usage [--fleet SLUG | --branch B] [--json]   token cost by role and model (transcripts, de-duplicated
+#                                      by message id) and review, CI, and hosted rounds (state.json, decisions.md)
 #   diagnose start --slug SLUG | status | end   diagnosis write-up, scratch dir, edit guard
 #   propose start --slug SLUG | status | end    proposal write-up, scratch dir, same edit guard
 #   propose-session FILE [--timeout S] study FILE in its own background session; print a bounded card
@@ -57,6 +61,7 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/state.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/fleet.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/usage.sh"
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXEMPT_CLASSES="format tests comments merge reviewed-tree lockfile"
@@ -766,6 +771,41 @@ cmd_wait_merge() {
   exit 3
 }
 
+# Stores the PR's checks as JSON in the variable named $2; succeeds once
+# checks exist and none is pending. gh reports "no checks" as an error.
+ci_settled() {
+  local out err errf
+  errf=$(mktemp)
+  out=$(gh pr checks "$1" --json name,bucket,link 2>"$errf")
+  err=$(<"$errf"); rm -f "$errf"
+  [[ "$err" == *"no checks reported"* ]] && out="[]"
+  jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "shepherd: gh pr checks failed: $err" >&2; exit 2; }
+  printf -v "$2" '%s' "$out"
+  jq -e 'length > 0 and all(.[]; .bucket != "pending")' <<<"$out" >/dev/null
+}
+
+cmd_wait_ci() {
+  require_active
+  local timeout=1800 pr checks="[]"
+  [[ "$1" == "--timeout" ]] && timeout="$2"
+  pr=$(shepherd_get pr)
+  [[ -n "$pr" ]] || die "no PR recorded"
+  if ! fleet_poll "$timeout" ci_settled "$pr" checks; then
+    if jq -e 'length == 0' <<<"$checks" >/dev/null; then
+      echo "no checks registered on PR #$pr after ${timeout}s"
+    else
+      echo "checks still pending on PR #$pr after ${timeout}s"
+    fi
+    exit 3
+  fi
+  if jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"$checks" >/dev/null; then
+    echo "CI failed on PR #$pr:"
+    jq -r '.[] | select(.bucket == "fail" or .bucket == "cancel") | [.bucket, .name, .link] | @tsv' <<<"$checks"
+    exit 1
+  fi
+  echo "CI green on PR #$pr"
+}
+
 # The target branch can be checked out in one worktree only, so a linked
 # worktree (a fleet slice) whose target is checked out elsewhere stays put.
 cmd_after_merge() {
@@ -776,7 +816,7 @@ cmd_after_merge() {
   [[ "$(gh pr view "$pr" --json state -q .state)" == MERGED ]] || die "PR #$pr is not merged"
   target=$(shepherd_get target_branch)
   branch=$(shepherd_branch)
-  other=$(git worktree list --porcelain | awk -v ref="branch refs/heads/$target" '/^worktree /{wt=substr($0,10)} $0==ref{print wt}')
+  other=$(shepherd_branch_worktree "$target")
   [[ -z "$other" ]] && fleet_find 'any(.slices[]; .worktree == $r)' >/dev/null && other="a fleet slice (the lead continues)"
   if [[ -n "$other" ]]; then
     cmd_decision --title "PR #$pr merged" --decision "stayed on $branch" --why "$target is checked out in $other"
@@ -1029,7 +1069,7 @@ run_gate() {
     echo "pr: ${pr:-none}"
     echo "target: $(shepherd_get target_branch)"
     echo "then: push the cleared commit. When pr is none, open the PR against target and set pr:=<number>. Then set phase=waiting_ci and run watch in the background."
-    echo "watch: gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>"
+    echo "watch: wait-ci"
     return
   fi
   if [[ -z "$(shepherd_get policy_base_dir)" ]]; then
@@ -1092,7 +1132,7 @@ cmd_next() {
       ;;
     waiting_ci)
       echo "action: wait"
-      echo "wake: green checks set phase=triage; a failure of yours is fixed and reviewed again; a failure that already happens on the target branch is recorded; then run next"
+      echo "wake: exit 0 (green) sets phase=triage; exit 1 (red): a failure of yours is fixed and reviewed again, a failure that already happens on the target branch is recorded; exit 3 with no checks registered: record that the PR runs no CI and set phase=triage; exit 3 with checks pending: run wait-ci again; exit 2 (gh error): missing access is an interrupt, else run wait-ci again; then run next"
       ;;
     waiting_review)
       echo "action: wait"
@@ -1144,10 +1184,12 @@ case "$sub" in
   resolve) cmd_resolve "$@" ;;
   wait-review) cmd_wait_review "$@" ;;
   wait-merge) cmd_wait_merge "$@" ;;
+  wait-ci) cmd_wait_ci "$@" ;;
   after-merge) cmd_after_merge ;;
   prove-fails) cmd_prove_fails "$@" ;;
   source-commit) cmd_source_commit "$@" ;;
   verify-skills) cmd_verify_skills "$@" ;;
+  usage) cmd_usage "$@" ;;
   diagnose|propose) guarded_session "$sub" "$@" ;;
   propose-session) cmd_propose_session "$@" ;;
   propose-card) cmd_propose_card "$@" ;;

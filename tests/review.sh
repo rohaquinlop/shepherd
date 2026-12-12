@@ -124,7 +124,7 @@ for f in plan-review.md exempt.md hosted-review.md sources.md verify-skills.md; 
 done
 ok "reviewer: rubric names verify-skill evidence" 'grep -q "result and evidence present" "$REPO/agents/reviewer.md"'
 ok "verify-skills: committed before a fleet slice uses it" 'grep -q "must be committed" "$REPO/skills/run/verify-skills.md" && grep -q "fleet slice" "$REPO/skills/run/verify-skills.md"'
-ok "skill: CI watch output goes to /dev/null" 'grep -qF "gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>" "$SK"'
+ok "skill: CI wait is wait-ci, not gh pr checks --watch" 'grep -qF "Run the \`watch:\` line in the background: \`\$SHEPHERD wait-ci\`" "$SK" && ! grep -q "gh pr checks" "$SK"'
 ok "skill: a turn starts with next" 'grep -q "run \`\$SHEPHERD next\`" "$SK"'
 ok "skill: fleet slice never uses the question tool" 'sed -n "/^## Interrupts/,/^## Never/p" "$SK" | grep -q "fleet self. succeeds), never use the question tool"'
 ok "policy-base left no worktree" '[[ $(git -C "$R" worktree list | wc -l) -eq 1 ]]'
@@ -168,7 +168,7 @@ ok "next asks when the budget is spent and HEAD moved" '[[ "$(nx next)" == *"act
 ok "accepting the tree does not need a verify call" 'nx clear --remediated --reason accept >/dev/null && [[ "$(nx get phase)" == push ]]'
 tree=$(git -C "$T/next" rev-parse 'HEAD^{tree}')
 nx set "cleared_tree=$tree" phase=push pr:=4 >/dev/null
-ok "next names the PR on a cleared tree" '[[ "$(nx next)" == *"action: push"* && "$(nx next)" == *"pr: 4"* && "$(nx next)" == *"watch: gh pr checks <pr> --watch --interval 30 >/dev/null 2>&1; gh pr checks <pr>"* ]]'
+ok "next names the PR on a cleared tree" '[[ "$(nx next)" == *"action: push"* && "$(nx next)" == *"pr: 4"* && "$(nx next)" == *"watch: wait-ci"* ]]'
 nx set phase=triage >/dev/null
 ok "next names the triage step" '[[ "$(nx next)" == *"action: triage"* && "$(nx next)" == *"threads: threads"* && "$(nx next)" == *"hosted: none"* ]]'
 git init -q -b main "$T/bare"
