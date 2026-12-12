@@ -179,5 +179,28 @@ ok "next stops while a proposal is active" '[[ "$(nx next)" == *"action: stop"* 
 nx propose end >/dev/null
 nx policy-base remove
 
+# 7. acceptance tests: recorded, shown in the bundle, guarded by clear and next
+git -C "$T/next" switch -q -c feat/acc
+nx init --target main >/dev/null
+echo 'exit 1' >"$T/next/t.sh"; nxc "test: acceptance"
+acc=$(git -C "$T/next" rev-parse HEAD)
+ok "acceptance refuses a file not in HEAD" '! nx acceptance nope.sh 2>/dev/null'
+nx acceptance t.sh >/dev/null
+ok "acceptance records sha and files; status shows them" \
+  'nx status | jq -e --arg s "$acc" ".acceptance.sha == \$s and .acceptance.files == [\"t.sh\"]" >/dev/null'
+echo 'exit 0' >"$T/next/t.sh"; nxc weaken
+nx set phase=review >/dev/null; nx policy-base add >/dev/null
+b=$(nx bundle)
+ok "bundle shows the acceptance files and their diff" \
+  'sed -n "/^## Acceptance tests/,/^## Diff/p" "$b" | grep -q "^- t.sh" && sed -n "/^## Acceptance tests/,/^## Diff/p" "$b" | grep -q "^+exit 0"'
+nx review-start >/dev/null
+ok "clear --reviewed refuses a changed acceptance file" '! nx clear --reviewed 2>/dev/null && [[ "$(nx get phase)" == review ]]'
+ok "next names the changed acceptance file" '[[ "$(nx next)" == *"action: work"* && "$(nx next)" == *t.sh* ]]'
+nx decision --title acceptance-change --decision "weaken t.sh" --why "planner" >/dev/null
+ok "an acceptance-change decision lets clear pass" 'nx clear --reviewed >/dev/null && [[ "$(nx get phase)" == push ]]'
+echo 'exit 2' >"$T/next/t.sh"; nxc again
+ok "the decision covers only the commit it approved" '[[ "$(nx next)" == *"action: work"* && "$(nx next)" == *t.sh* ]]'
+nx policy-base remove
+
 echo "pass=$pass fail=$fail"; rm -rf "$T"
 (( fail == 0 ))

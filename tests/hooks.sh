@@ -113,6 +113,14 @@ done
 for c in 'git push origin :feat/x' 'git push --delete origin feat/x' 'git push -d origin feat/x'; do
   ok "git rejects deleting a shepherd branch: $c" '! pushes "$c" && git -C "$T/origin.git" rev-parse -q --verify refs/heads/feat/x >/dev/null'
 done
+echo 'exit 1' >"$W/t.sh"; git -C "$W" add t.sh; commit "$W" -m acc
+(cd "$W" && bash "$CLI" acceptance t.sh >/dev/null)
+echo 'exit 0' >"$W/t.sh"; git -C "$W" add t.sh; commit "$W" -m weaken; clear_head
+ok "git rejects a cleared tree that changed an acceptance file" \
+  '(cd "$W" && git push origin HEAD:refs/heads/acc 2>&1) | grep -q "acceptance file t.sh changed"'
+git -C "$W" config --worktree --unset core.hooksPath
+ok "hook denies a changed acceptance file when the git gate is not installed" 'denied "git push origin feat/x"'
+(cd "$W" && bash "$CLI" init >/dev/null && bash "$CLI" set acceptance:=null >/dev/null)
 
 # 3. merges
 ok "hook denies gh pr merge on line 2" 'denied $'"'"'echo ok\ngh pr merge 1'"'"''
