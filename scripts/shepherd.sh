@@ -771,10 +771,12 @@ cmd_wait_merge() {
 # Stores the PR's checks as JSON in the variable named $2; succeeds once
 # checks exist and none is pending. gh reports "no checks" as an error.
 ci_settled() {
-  local out
-  out=$(gh pr checks "$1" --json name,bucket,link 2>&1)
-  [[ "$out" == *"no checks reported"* ]] && out="[]"
-  jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "shepherd: gh pr checks failed: $out" >&2; exit 2; }
+  local out err errf
+  errf=$(mktemp)
+  out=$(gh pr checks "$1" --json name,bucket,link 2>"$errf")
+  err=$(<"$errf"); rm -f "$errf"
+  [[ "$err" == *"no checks reported"* ]] && out="[]"
+  jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "shepherd: gh pr checks failed: $err" >&2; exit 2; }
   printf -v "$2" '%s' "$out"
   jq -e 'length > 0 and all(.[]; .bucket != "pending")' <<<"$out" >/dev/null
 }

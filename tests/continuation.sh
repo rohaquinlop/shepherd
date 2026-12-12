@@ -17,6 +17,7 @@ mkdir "$T/bin"
 cat >"$T/bin/gh" <<STUB
 #!/bin/sh
 if [ "\$2" = checks ]; then
+  [ -f "$T/ci-warn" ] && echo "A new release of gh is available" >&2
   f=\$(ls "$T/ci" | head -n1); s=0
   case "\$(cat "$T/ci/\$f")" in
     "") echo "no checks reported on the 'x' branch" >&2; s=1 ;;
@@ -48,7 +49,11 @@ pr_state OPEN; sh "$T/r" wait-merge --timeout 0 >/dev/null; ok "wait-merge: open
 ci() { printf '{"name":"%s","bucket":"%s","link":"https://ci/%s"}' "$1" "$2" "$1"; }
 wait_ci() { SHEPHERD_FLEET_INTERVAL=0 sh "$T/r" wait-ci "$@"; }
 ci_seq "" "[$(ci t pending)]" "[$(ci t pass)]"
-ok "wait-ci: waits through no checks and pending, then exits 0" 'wait_ci --timeout 5 | grep -q "CI green on PR #7" && [[ "$(ls "$T/ci")" == 3 ]]'
+wait_ci --timeout 5 >"$T/out"
+ok "wait-ci: waits through no checks and pending, then exits 0" '[[ $? -eq 0 ]] && grep -q "CI green on PR #7" "$T/out" && [[ "$(ls "$T/ci")" == 3 ]]'
+touch "$T/ci-warn"; ci_seq "[$(ci t pass)]"; wait_ci --timeout 0 >"$T/out" 2>&1
+ok "wait-ci: a gh notice on stderr does not break the JSON" '[[ $? -eq 0 ]] && grep -q "CI green" "$T/out"'
+rm "$T/ci-warn"
 ci_seq "[$(ci a pass),$(ci b fail),$(ci c cancel),$(ci d skipping)]"
 wait_ci --timeout 0 >"$T/out"; ok "wait-ci: red exits 1" '[[ $? -eq 1 ]]'
 ok "wait-ci: prints only failing and cancelled checks" 'grep -q "https://ci/b" "$T/out" && grep -q "https://ci/c" "$T/out" && ! grep -qE "ci/a|ci/d" "$T/out"'
