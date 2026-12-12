@@ -13,6 +13,8 @@ study → brief → implement → targeted checks → **fresh read-only review (
 
 For a proposal slice with acceptance criteria, the planner first writes one failing test per criterion, proves each with `prove-fails`, commits them, and records them with `shepherd.sh acceptance <test files>`. `clear` and the push gate then refuse a tree that changes those files, unless a decision titled `acceptance-change` approved that commit. The review bundle shows the files and their diff since that commit.
 
+When `implementer_model` is set in `state.json`, `next` then says `handoff`: `shepherd.sh handoff --model <model> [--reason TEXT]` starts a new main session on that model in the worktree (`claude --bg --model`), sets `role=implementer` and `phase=handed_off`, and, in a fleet slice, moves the slice's session to it. The implementer hands back with `handoff --model opus` after 2 failed review or CI rounds, or when an acceptance test must change; after a handoff only an Opus session may record `acceptance-change`.
+
 The design follows the PR workflow in [pydantic-ai](https://github.com/pydantic/pydantic-ai) (`.agents/skills/pushing-commits-to-the-repo`): one agent writes the code, a separate agent with no chat history reviews it against the target branch's rules, and both iterate locally before CI and humans see the change.
 
 ## Diagnose first, fix in a fresh session
@@ -106,7 +108,7 @@ The hooks do nothing on branches without shepherd state (except the Stop and Ses
 - Small deltas such as formatter output, test-only fixes, and clean merges skip re-review.
 - CI and hosted review are waited on by background commands (`shepherd.sh wait-ci`, `wait-review`), not by polling turns. `wait-ci` prints only failing checks.
 - A lead does not study the repo. `propose-session` runs that study in its own session and returns a bounded card. Each wake reads `fleet card` (the question, the slice's recommendation, and the proposal's rules and decisions), not the study and not the slice log.
-- `shepherd.sh usage [--fleet SLUG | --branch B] [--json]` measures it. It reads the Claude Code transcripts of the branch's sessions and their subagents (counted once per message id) and prints tokens and USD by role and model: planner (before the first Edit or Write in the worktree, or `phase=implement`), implementer, reviewer, other subagents, and the fleet lead. Prices come from a dated table in `lib/usage.sh`. It also prints review calls, escalations, rounds, findings recorded as valid or dismissed, CI rounds, and hosted rounds from `state.json` and `decisions.md`. It reads only; nothing is sent anywhere.
+- `shepherd.sh usage [--fleet SLUG | --branch B] [--json]` measures it. It reads the Claude Code transcripts of the branch's sessions and their subagents (counted once per message id) and prints tokens and USD by role and model: planner (before the first Edit or Write in the worktree, or `phase=implement`), implementer (also every session `handoff` started), reviewer, other subagents, and the fleet lead. Prices come from a dated table in `lib/usage.sh`. It also prints review calls, escalations, rounds, findings recorded as valid or dismissed, CI rounds, and hosted rounds from `state.json` and `decisions.md`. It reads only; nothing is sent anywhere.
 - A run does not follow a stage list. While the phase is study or implement, `shepherd.sh next` says `work` and the model chooses how. The command still decides the push gate, and after that it prints the push, the CI watch, the triage, and the done report. A resumed session runs `next` instead of reloading the brief and the state file.
 
 ## When it interrupts you
@@ -212,7 +214,7 @@ Per branch, in `shepherd/<branch>/` under the worktree's git dir (`git rev-parse
 - `plan.md`: the implementation plan, never committed
 - `decisions.md`: append-only log of decisions, review dispatches, and exemptions
 - `last-bundle.md`: the last review bundle, kept when the clean checkout is removed
-- `state.json`: phase, PR, review budget, cleared tree
+- `state.json`: phase, PR, review budget, cleared tree, role and implementer model after a handoff
 
 Per worktree, in `shepherd/_githooks/` under the same git dir: the git gate's hook stubs and a copy of the gate (`gate/`). When `extensions.worktreeConfig` is unset, `init` sets it to `true` in the shared config, so per-worktree config applies to the whole repo. Running `shepherd init` again reinstalls them, so the copy matches the plugin after an update. To remove the gate: `git config --worktree --unset core.hooksPath`. It is not installed when the shared config sets `core.worktree` or `core.bare=true`, sets `extensions.worktreeConfig=false`, or the worktree sets its own `core.hooksPath`; `init` prints a warning and only the PreToolUse hook gates pushes (see Limits).
 
