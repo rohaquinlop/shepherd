@@ -17,8 +17,9 @@
 # shepherd:reviewer subagent is the reviewer, any other subagent is subagent,
 # and the fleet lead's session is the lead.
 
-# USD per million tokens, from the claude-api skill's model table (cached
-# 2026-11-03). Cache writes cost 1.25x input (5m TTL) or 2x input (1h TTL).
+# USD per million tokens, from the claude-api skill (SKILL.md "Current Models", cached
+# 2026-11-03; shared/models.md for cache reads). Cache writes cost 1.25x input
+# (5m TTL) or 2x input (1h TTL), per shared/prompt-caching.md "Economics".
 # Haiku 5.5's higher rate for prompts over 100K tokens is not modeled.
 USAGE_PRICES_AS_OF="2026-11-03"
 USAGE_PRICES='{
@@ -138,22 +139,13 @@ usage_quality() {
 
 usage_state_dir() {
   local wt="$1" branch="$2" gitdir
-  if [[ -d "$wt" ]]; then
-    gitdir=$(git -C "$wt" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 0
-  else
-    gitdir="$(dirname "$(shepherd_common_base)")/worktrees/$(basename "$wt")"
-  fi
+  gitdir=$(git -C "$wt" rev-parse --path-format=absolute --git-dir 2>/dev/null) || return 0
   shepherd_branch_dir "$gitdir/shepherd" "$branch"
-}
-
-usage_branch_worktree() {
-  git worktree list --porcelain | awk -v ref="refs/heads/$1" '
-    /^worktree / { wt = substr($0, 10) } $0 == "branch " ref { print wt; exit }'
 }
 
 usage_branch_json() {
   local branch="$1" wt cost
-  wt=$(usage_branch_worktree "$branch")
+  wt=$(shepherd_branch_worktree "$branch")
   [[ -n "$wt" ]] || wt=$(shepherd_root)
   cost=$(usage_branch_rows "$wt" "$branch" "" | usage_cost)
   jq -n --arg b "$branch" --arg asof "$USAGE_PRICES_AS_OF" --argjson cost "$cost" \

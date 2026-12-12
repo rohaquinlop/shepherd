@@ -127,6 +127,11 @@ shepherd_dir() {
 
 shepherd_branch_dir() { printf '%s/%s' "$1" "${2//\//__}"; }
 
+# The worktree that has BRANCH checked out, or nothing.
+shepherd_branch_worktree() {
+  git worktree list --porcelain | awk -v ref="branch refs/heads/$1" '/^worktree / { wt = substr($0, 10) } $0 == ref { print wt; exit }'
+}
+
 shepherd_state_file() {
   local dir
   dir=$(shepherd_dir) || return 1

@@ -816,7 +816,7 @@ cmd_after_merge() {
   [[ "$(gh pr view "$pr" --json state -q .state)" == MERGED ]] || die "PR #$pr is not merged"
   target=$(shepherd_get target_branch)
   branch=$(shepherd_branch)
-  other=$(git worktree list --porcelain | awk -v ref="branch refs/heads/$target" '/^worktree /{wt=substr($0,10)} $0==ref{print wt}')
+  other=$(shepherd_branch_worktree "$target")
   [[ -z "$other" ]] && fleet_find 'any(.slices[]; .worktree == $r)' >/dev/null && other="a fleet slice (the lead continues)"
   if [[ -n "$other" ]]; then
     cmd_decision --title "PR #$pr merged" --decision "stayed on $branch" --why "$target is checked out in $other"
