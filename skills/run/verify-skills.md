@@ -28,6 +28,7 @@ Prove each new or changed test can fail: run `$SHEPHERD prove-fails -- <test com
 command that runs only that test. It runs the command on the merge base with only the branch's
 changed test files copied in, records a decision, and exits 0 if the test fails there, 1 if it
 passes, 2 if it could not start the command. Put the exit code and verdict in `--verified`.
+Prove acceptance tests (`SKILL.md`, Work) this way before `$SHEPHERD acceptance` records them.
 
 - Exit 1: the test passes without the change, so it proves nothing. Rewrite it to check behavior
   the change adds or fixes, through the public path, not the implementation's internals.

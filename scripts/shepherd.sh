@@ -16,6 +16,9 @@
 #   source FILE[#slice-N]              copy a write-up to source.md; #slice-N keeps only that slice
 #                                      plus the proposal's rules, impact map, decisions, recommendation
 #   brief FILE | plan FILE             copy FILE over brief.md or plan.md in the state dir
+#   acceptance FILE...                 record HEAD and the committed acceptance test files; clear and
+#                                      the push gate refuse a tree that changed them, unless a
+#                                      decision titled acceptance-change approved that HEAD
 #   scratch FILE                       copy FILE into the active diagnosis or proposal scratch dir
 #   review-start [--plan|--verify] [--escalate WHY]   reserve the next review in this round's budget
 #                                      and print the reviewer model; --plan uses the separate
@@ -222,6 +225,11 @@ cmd_decision() {
   done
   [[ -n "$title" && -n "$decision" && -n "$why" ]] || die "decision needs --title, --decision and --why"
   require_active
+  if [[ "$title" == acceptance-change ]]; then
+    [[ -n "$(shepherd_get acceptance)" ]] || die "no acceptance tests recorded"
+    [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "commit first; an acceptance-change decision approves HEAD"
+    shepherd_set "acceptance:=$(jq -c --arg h "$(git rev-parse HEAD)" '.acceptance + {approved: $h}' "$(shepherd_state_file)")"
+  fi
   {
     printf '\n## %s — %s\n\n' "$(shepherd_now)" "$title"
     printf -- '- **Decision:** %s\n- **Why:** %s\n' "$decision" "$why"
@@ -336,6 +344,22 @@ cmd_brief() { install_state_file brief.md "$1"; }
 
 cmd_plan() { install_state_file plan.md "$1"; }
 
+cmd_acceptance() {
+  require_active
+  local f name
+  local -a files=()
+  [[ $# -gt 0 ]] || die "acceptance needs the test files"
+  [[ -z "$(shepherd_get acceptance)" ]] \
+    || die "acceptance tests are already recorded; change them with a decision titled acceptance-change"
+  for f in "$@"; do
+    name=$(git ls-files --full-name -- "$f")
+    [[ -n "$name" ]] && git rev-parse -q --verify "HEAD:$name" >/dev/null || die "$f is not committed at HEAD"
+    git diff --quiet HEAD -- "$f" || die "$f has uncommitted changes; commit it first"
+    files+=("$name")
+  done
+  shepherd_set "acceptance:=$(jq -nc --arg s "$(git rev-parse HEAD)" '{sha: $s, files: $ARGS.positional}' --args "${files[@]}")"
+}
+
 cmd_scratch() {
   local file="$1" dest base
   [[ -n "$file" && -f "$file" ]] || die "scratch FILE"
@@ -350,7 +374,8 @@ cmd_scratch() {
 
 cmd_bundle() {
   require_active
-  local findings="" verified="" plan="" base_sha head merge_base reviewed issue pr out slug
+  local findings="" verified="" plan="" base_sha head merge_base reviewed issue pr out slug acceptance
+  local -a acceptance_files
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --plan) plan="$(shepherd_dir)/plan.md"; shift ;;
@@ -367,6 +392,7 @@ cmd_bundle() {
   reviewed=$(shepherd_get previous_candidate)
   issue=$(shepherd_get issue)
   pr=$(shepherd_get pr)
+  acceptance=$(jq -r '.acceptance.sha // empty' "$(shepherd_state_file)")
   out="$(dirname "$(shepherd_get policy_base_dir)")/bundle.md"
 
   {
@@ -411,6 +437,17 @@ cmd_bundle() {
       echo
       echo '```json'
       cmd_threads
+      echo '```'
+    fi
+    if [[ -n "$acceptance" ]]; then
+      mapfile -t acceptance_files < <(jq -r '.acceptance.files[]' "$(shepherd_state_file)")
+      echo
+      echo "## Acceptance tests: $acceptance"
+      echo
+      printf -- '- %s\n' "${acceptance_files[@]}"
+      echo
+      echo '```diff'
+      git diff --no-ext-diff --no-textconv "$acceptance" "$head" -- "${acceptance_files[@]/#/:(top)}"
       echo '```'
     fi
     if [[ -n "$verified" ]]; then
@@ -580,7 +617,7 @@ cmd_review_start() {
 
 cmd_clear() {
   require_active
-  local mode="" class="" reason="" tree candidate round
+  local mode="" class="" reason="" tree candidate round refusal
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --reviewed|--remediated) mode="${1#--}"; shift ;;
@@ -590,6 +627,8 @@ cmd_clear() {
     esac
   done
   [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "commit first; only a committed tree can be cleared"
+  refusal=$(shepherd_acceptance_refusal "$(shepherd_state_file)" HEAD)
+  [[ -z "$refusal" ]] || die "$refusal"
   tree=$(git rev-parse 'HEAD^{tree}')
 
   case "$mode" in
@@ -1056,9 +1095,15 @@ cmd_propose_session() {
 }
 
 run_gate() {
-  local tree cleared reviews max candidate covered pr
+  local tree cleared reviews max candidate covered pr refusal
   if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
     echo "action: commit"
+    return
+  fi
+  refusal=$(shepherd_acceptance_refusal "$(shepherd_state_file)" HEAD)
+  if [[ -n "$refusal" ]]; then
+    echo "action: work"
+    echo "reason: $refusal"
     return
   fi
   tree=$(git rev-parse 'HEAD^{tree}')
@@ -1174,6 +1219,7 @@ case "$sub" in
   source) cmd_source "$@" ;;
   brief) cmd_brief "$@" ;;
   plan) cmd_plan "$@" ;;
+  acceptance) cmd_acceptance "$@" ;;
   scratch) cmd_scratch "$@" ;;
   bundle) cmd_bundle "$@" ;;
   review-start) cmd_review_start "$@" ;;
