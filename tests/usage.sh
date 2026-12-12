@@ -68,7 +68,17 @@ ok "the reviewer subagent keeps its model" '[[ $(jq -r ".cost[] | select(.role =
 ok "--json is identical across runs" 'sh usage --json | cmp -s - "$T/got.json"'
 ok "text output has the total" 'sh usage | grep -qx "total usd: 0.0149"'
 
-# 5. fleet: slices plus the lead session
+# 5. a run that edits through Bash splits at phase=implement
+phase='[{"type": "tool_use", "name": "Bash", "input": {"command": "bash $S set phase=implement"}}]'
+{
+  msg y1 claude-opus-5-5 2026-12-02T00:00:01Z feat/y '{"input_tokens": 1}'
+  msg y2 claude-opus-5-5 2026-12-02T00:00:02Z feat/y '{"input_tokens": 1}' "$phase"
+  msg y3 claude-opus-5-5 2026-12-02T00:00:03Z feat/y '{"input_tokens": 1}'
+} >"$P/s2.jsonl"
+ok "phase=implement starts the implementer" \
+  '[[ $(sh usage --branch feat/y --json | jq -c "[[.cost[] | [.role, .messages]], .quality]") == "[[[\"implementer\",2],[\"planner\",1]],null]" ]]'
+
+# 6. fleet: slices plus the lead session
 mkdir -p "$R/.git/shepherd/_fleet"
 jq -n --arg r "$R" '{slug: "f", lead: {root: $r, session: "lead1"},
   slices: {"1": {worktree: $r, branch: "feat/x"}, "2": {worktree: null, branch: null}}}' >"$R/.git/shepherd/_fleet/f.json"

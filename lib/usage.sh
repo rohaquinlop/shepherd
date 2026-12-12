@@ -11,7 +11,9 @@
 # repeats; it is counted once per message id.
 #
 # Roles: a main session on the branch is the planner until its first Edit or
-# Write to a file inside the worktree, the implementer from then on. A
+# Write to a file inside the worktree, or its first `set ... phase=implement`
+# (whichever comes first), and the implementer from then on. A run that edits
+# only through Bash and never sets that phase counts as planner throughout. A
 # shepherd:reviewer subagent is the reviewer, any other subagent is subagent,
 # and the fleet lead's session is the lead.
 
@@ -30,8 +32,8 @@ usage_project_dir() {
   printf '%s/projects/%s' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '-')"
 }
 
-# Timestamp of the first Edit/Write to a file under WORKTREE in BRANCH's main
-# sessions, or nothing.
+# Timestamp of the first Edit/Write to a file under WORKTREE, or the first
+# phase=implement, in BRANCH's main sessions, or nothing.
 usage_first_edit() {
   local dir="$1" branch="$2" wt="$3" files
   files=$(find "$dir" -maxdepth 1 -name '*.jsonl' 2>/dev/null)
@@ -39,8 +41,9 @@ usage_first_edit() {
   xargs jq -r --arg b "$branch" --arg wt "$wt/" '
     select(.type == "assistant" and .gitBranch == $b)
     | select(any(.message.content[]?; .type == "tool_use"
-        and (.name == "Edit" or .name == "Write" or .name == "NotebookEdit")
-        and ((.input.file_path // .input.notebook_path // "") | startswith($wt))))
+        and (((.name == "Edit" or .name == "Write" or .name == "NotebookEdit")
+              and ((.input.file_path // .input.notebook_path // "") | startswith($wt)))
+          or (.name == "Bash" and ((.input.command // "") | test("\\bset\\b[^\\n]*\\bphase=implement\\b"))))))
     | .timestamp' <<<"$files" 2>/dev/null | sort | head -n 1
 }
 
