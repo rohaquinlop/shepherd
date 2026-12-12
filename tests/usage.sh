@@ -78,6 +78,13 @@ phase='[{"type": "tool_use", "name": "Bash", "input": {"command": "bash $S set p
 ok "phase=implement starts the implementer" \
   '[[ $(sh usage --branch feat/y --json | jq -c "[[.cost[] | [.role, .messages]], .quality]") == "[[[\"implementer\",2],[\"planner\",1]],null]" ]]'
 
+# 5b. a session started by handoff is the implementer from its first message
+msg h1 claude-sonnet-5-5 2026-12-01T00:00:00Z feat/x '{"input_tokens": 1}' >"$P/impl1.jsonl"
+sh decision --title "handoff to sonnet" --decision "session impl1" --why "contained slice"
+ok "a handed-off session counts as implementer" \
+  '[[ $(sh usage --json | jq -c "[.cost[] | select(.model == \"claude-sonnet-5-5\") | [.role, .messages]]") == "[[\"implementer\",1]]" ]]'
+rm "$P/impl1.jsonl"
+
 # 6. fleet: slices plus the lead session
 mkdir -p "$R/.git/shepherd/_fleet"
 jq -n --arg r "$R" '{slug: "f", lead: {root: $r, session: "lead1"},
