@@ -14,6 +14,8 @@
 # Write to a file inside the worktree, or its first `set ... phase=implement`
 # (whichever comes first), and the implementer from then on. A run that edits
 # only through Bash and never sets that phase counts as planner throughout. A
+# session that `handoff` started (its id in a "handoff to" decision) is the
+# implementer from its first line. A
 # shepherd:reviewer subagent is the reviewer, any other subagent is subagent,
 # and the fleet lead's session is the lead.
 
@@ -66,14 +68,23 @@ usage_subagent_rows() {
   usage_file_rows "$file" "$branch" "${role:-subagent}" "" "$slice"
 }
 
+# Session ids that `handoff` started, from a state dir's decisions.md.
+usage_handoff_sessions() {
+  awk '/^## /{h = ($0 ~ / — handoff to /); next} h && /^- \*\*Decision:\*\* session /{print $4}' "$1/decisions.md" 2>/dev/null
+}
+
 # Rows for BRANCH's sessions in WORKTREE's transcript dir.
 usage_branch_rows() {
-  local wt="$1" branch="$2" slice="$3" dir edit f
+  local wt="$1" branch="$2" slice="$3" dir edit f handed role
   dir=$(usage_project_dir "$wt")
   [[ -d "$dir" ]] || return 0
   edit=$(usage_first_edit "$dir" "$branch" "$wt")
+  handed=$(usage_handoff_sessions "$(usage_state_dir "$wt" "$branch")")
   for f in "$dir"/*.jsonl; do
-    [[ -f "$f" ]] && usage_file_rows "$f" "$branch" "" "$edit" "$slice"
+    [[ -f "$f" ]] || continue
+    role=""
+    grep -qxF "$(basename "$f" .jsonl)" <<<"$handed" && role=implementer
+    usage_file_rows "$f" "$branch" "$role" "$edit" "$slice"
   done
   for f in "$dir"/*/subagents/agent-*.jsonl; do
     [[ -f "$f" ]] && usage_subagent_rows "$f" "$branch" "$slice"
