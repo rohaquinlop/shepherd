@@ -3,7 +3,7 @@
 # git worktree. Sourced after lib/state.sh by scripts/shepherd.sh and the hooks.
 #
 # The record lives in the common git dir, so every worktree sees the same one:
-#   shepherd/_fleet/<slug>.json        dispatch; slices: title, depends, files, base, branch, worktree, session, dispatch
+#   shepherd/_fleet/<slug>.json        dispatch; slices: title, depends, files, implementer, effort, base, branch, worktree, session, dispatch
 #   shepherd/_fleet/worktrees/<slug>-slice-N/   the slice's worktree
 #
 # A dependent slice is stacked: it starts once each dependency is merged or
@@ -51,18 +51,19 @@ fleet_record() {
 }
 
 # One TSV row per slice: number, title, dependency numbers, files (comma-joined),
-# and ok|bad. bad means the slice heading has no Depends on line or no Files line.
+# implementer model, effort, and ok|bad. bad means the slice heading has no
+# Depends on line or no Files line.
 fleet_parse() {
   awk '
     function flush() {
       if (n == "") return
-      printf "%s\t%s\t%s\t%s\t%s\n", n, title, deps, files, (has_dep && has_files ? "ok" : "bad")
+      printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", n, title, deps, files, model, effort, (has_dep && has_files ? "ok" : "bad")
     }
     /^### slice-[0-9]+:/ {
       flush()
       n = $2; sub(/^slice-/, "", n); sub(/:$/, "", n)
       title = $0; sub(/^### slice-[0-9]+:[ \t]*/, "", title)
-      deps = ""; files = ""; has_dep = 0; has_files = 0; next
+      deps = ""; files = ""; model = ""; effort = ""; has_dep = 0; has_files = 0; next
     }
     n != "" && /^- \*\*Depends on:\*\*/ {
       has_dep = 1
@@ -81,6 +82,12 @@ fleet_parse() {
         files = files (files == "" ? "" : ",") f
         line = substr(line, RSTART + RLENGTH)
       }
+    }
+    n != "" && /^- \*\*Implementer:\*\*/ {
+      line = $0; sub(/^- \*\*Implementer:\*\*/, "", line); gsub(/`/, "", line)
+      split(line, w)
+      model = w[1]
+      if (w[2] == "effort") effort = w[3]
     }
     /^###? / && n != "" { flush(); n = "" }
     END { flush() }
@@ -272,13 +279,17 @@ fleet_attach() {
 fleet_slices() {
   local parsed bad
   parsed=$(fleet_parse "$1")
-  bad=$(awk -F '\t' '$5 == "bad" { printf "slice-%s ", $1 }' <<<"$parsed")
+  bad=$(awk -F '\t' '$7 == "bad" { printf "slice-%s ", $1 }' <<<"$parsed")
   [[ -z "${bad// /}" ]] || die "missing Depends on or Files line: ${bad% }"
+  bad=$(awk -F '\t' '$6 != "" && $6 !~ /^(low|medium|high|xhigh|max)$/ { printf "slice-%s: unknown effort %s; ", $1, $6 }' <<<"$parsed")
+  [[ -z "$bad" ]] || die "${bad%; } (use low, medium, high, xhigh, or max)"
   jq -Rn '
     [inputs | split("\t") | {key: .[0], value: {
       title: .[1],
       depends: (if .[2] == "" then [] else (.[2] | split(",") | map(tonumber)) end),
       files: (if .[3] == "" then [] else (.[3] | split(",")) end),
+      implementer: (if .[4] == "" then null else .[4] end),
+      effort: (if .[5] == "" then null else .[5] end),
       base: null, branch: null, worktree: null, session: null}}] | from_entries' <<<"$parsed"
 }
 
@@ -288,7 +299,7 @@ fleet_missing() {
 
 # A started slice stays as recorded: its session has already read the proposal.
 # A gated slice keeps its session and worktree but takes the new title,
-# dependencies, and files: its session reads the proposal only once the gate opens.
+# dependencies, files, and implementer: its session reads the proposal only once the gate opens.
 fleet_sync() {
   local record="$1" proposal slices missing merge
   proposal=$(jq -r .proposal "$record")
@@ -296,7 +307,7 @@ fleet_sync() {
   slices=$(fleet_slices "$proposal")
   merge='$s + .slices | with_entries(if $s[.key] == null then .
     elif .value.session == null then .value = $s[.key]
-    elif .value.gate == "closed" then .value += ($s[.key] | {title, depends, files})
+    elif .value.gate == "closed" then .value += ($s[.key] | {title, depends, files, implementer, effort})
     else . end)'
   missing=$(fleet_missing "$(jq --argjson s "$slices" "$merge" "$record")")
   [[ -z "$missing" ]] || die "unknown dependency: $missing"
@@ -591,7 +602,7 @@ proposal_slice_blocks() {
   awk '
     /^### slice-[0-9]+:/ { on = 1; n = 0; print; next }
     /^## / { on = 0; next }
-    on && (/^- \*\*Depends on:\*\*/ || /^- \*\*Files:\*\*/ || /^- \*\*Scope:\*\*/ || /^\|/) {
+    on && (/^- \*\*Depends on:\*\*/ || /^- \*\*Files:\*\*/ || /^- \*\*Implementer:\*\*/ || /^- \*\*Scope:\*\*/ || /^\|/) {
       n++
       if (n <= 30) print
       else if (n == 31) print "...truncated"
