@@ -103,7 +103,7 @@ The hooks do nothing on branches without shepherd state (except the Stop and Ses
 
 - No orchestrator relays work: the main session implements.
 - The reviewer gets a bundle (brief, diff or plan, PR discussion), not the conversation.
-- One review of the finished diff per round, plus one retry (1 once the PR exists). A plan review is optional, not a step. The first call runs on Haiku, and so does every call once the PR exists and every call in a later round. A later call in round 1 before the PR runs on Sonnet. A call runs on Opus only when the previous call returned a `DECISION:` or a scope, public API, or design finding (`review-start --escalate`); `review-start` prints the model and records it in `decisions.md`.
+- One review of the finished diff per round, plus one retry (1 once the PR exists). A plan review is optional, not a step. The first call runs on Haiku, and so does every call once the PR exists and every call in a later round. A later call in round 1 before the PR runs on Sonnet. A call runs on Opus only when the previous call returned a `DECISION:` or a scope, public API, or design finding (`review-start --escalate`), or when it is the first call of round 1 before the PR and `implementer_model` is set and is not Opus (inside the same budget); `review-start` prints the model and records it in `decisions.md`.
 - A new round starts with each comment or CI fix round on the PR, or when you ask shepherd to re-run reviews (`shepherd.sh review-round --user --reason "..."`).
 - Small deltas such as formatter output, test-only fixes, and clean merges skip re-review.
 - CI and hosted review are waited on by background commands (`shepherd.sh wait-ci`, `wait-review`), not by polling turns. `wait-ci` prints only failing checks.
