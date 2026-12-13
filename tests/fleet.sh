@@ -55,6 +55,7 @@ cat > "$P" <<'EOF'
 ### slice-4: free
 - **Depends on:** none
 - **Files:** `c.sh`, `d.sh` (new)
+- **Implementer:** sonnet effort low
 ### Notes
 - **Files:** `z.sh`
 ## Open questions
@@ -74,6 +75,12 @@ ok "session runs in its worktree" 'grep -q "^$(wt 1)	--bg -n shepherd-plan-slice
 ok "record holds the real session id" '[[ "$(sess 1)" == "$(jq -r ".[] | select(.name == \"shepherd-plan-slice-1\") | .sessionId" "$FAKE/agents.json")" && "$(sh "$A" fleet status --json | jq -r ".[] | select(.slice == 1) | .category")" == running ]]'
 ok "record maps slice to branch, worktree, session" '[[ "$(jq -r ".slices[\"1\"] | [.base, .branch] | join(\" \")" "$rec")" == "main fleet/plan/slice-1" && -d "$(wt 1)" && -n "$(sess 4)" ]]'
 ok "parses depends and every backticked file" '[[ "$(jq -c "[.slices[\"2\"].depends, .slices[\"4\"].files]" "$rec")" == '"'"'[[1],["c.sh","d.sh"]]'"'"' ]]'
+ok "parses the implementer model and effort" '[[ "$(jq -c "[.slices[\"4\"].implementer, .slices[\"4\"].effort, .slices[\"1\"].implementer, .slices[\"1\"].effort]" "$rec")" == '"'"'["sonnet","low",null,null]'"'"' ]]'
+ok "a slice with an implementer line still starts on the user model" 'grep -q "^$(wt 4)	--bg -n shepherd-plan-slice-4 /shepherd:run $P#slice-4$" "$FAKE/claude.log"'
+ok "the proposal card shows the implementer line" 'sh "$A" propose-card "$P" | grep -qx -- "- \*\*Implementer:\*\* sonnet effort low"'
+printf '### slice-1: bad\n- **Depends on:** none\n- **Files:** `a.sh`\n- **Implementer:** sonnet effort huge\n' > "$T/effort.md"
+EF="$T/ef"; git init -q -b main "$EF"; git -C "$EF" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+ok "an unknown effort fails fleet start with a clear message" '! sh "$EF" fleet start "$T/effort.md" 2>"$T/effort.err" && grep -q "slice-1: unknown effort huge" "$T/effort.err" && [[ ! -e "$EF/.git/shepherd/_fleet/effort.json" ]]'
 ok "overlap and unmet dependency stay pending" '[[ "$(jq -r ".slices[\"2\"].session, .slices[\"3\"].session" "$rec" | xargs)" == "null null" ]]'
 
 git -C "$(wt 1)" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
