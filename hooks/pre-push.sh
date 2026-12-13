@@ -13,6 +13,11 @@
 #     `--git-dir`, or `--work-tree` word, or a word that names GIT_CONFIG*,
 #     GIT_DIR, GIT_COMMON_DIR, or GIT_WORK_TREE: they can skip the git gate.
 #     It needs no `git` word, so `$g push` and `$(command -v git) push` count
+#   - `gh pr create|edit|comment` and `shepherd reply` whose title, body, body
+#     file, heredoc body, or reply file names a local-only path: a
+#     docs/proposals/ or docs/diagnoses/ file not on the target branch, a git
+#     dir's shepherd/ or worktrees/, .claude/worktrees/, or a bare state file
+#     name. A reviewer cannot open them
 # The git gate rejects uncleared trees, force pushes, and deletes of branches
 # with state. Only when the worktree's core.hooksPath is not the gate dir (the
 # gate is not installed), or the call has a `cd`, `pushd`, or `-C` (the push
@@ -21,8 +26,8 @@
 # worktree is clean, HEAD's tree is the cleared tree, and its acceptance files
 # match their acceptance commit.
 # Every other command, and every branch without state, passes through. A call
-# whose text names none of push, merge, config, shepherd, or _githooks, run
-# outside the shepherd dir, exits before any git command.
+# whose text names none of push, merge, config, shepherd, _githooks, reply, or
+# gh and pr, run outside the shepherd dir, exits before any git command.
 # Without jq it cannot read the call, so on a branch with state (read from the
 # hook's own cwd) it denies any call that names a push or a merge.
 
@@ -55,6 +60,7 @@ MERGE_REASON="never merge a shepherd PR. Set phase=done and hand the PR back to 
 GATE_REASON="never change or remove the git pre-push gate or shepherd state (core.hooksPath, extensions.worktreeConfig, shepherd/ in the git dir) on a shepherd branch. Ask the user to do it."
 FORCE_REASON="never force-push a shepherd branch. Push follow-up commits so earlier reviews stay valid."
 DELETE_REASON="never delete a shepherd branch on the remote. It holds the PR head reviewers read."
+PR_TEXT_REASON="PR text names %s, a local-only file a reviewer cannot open. Describe the change itself (its title, scope, acceptance criteria). Cite only files on the target branch, issues, and URLs."
 VERIFY_REASON="never skip the git pre-push gate (--no-verify, core.hooksPath, GIT_CONFIG*, GIT_DIR, --git-dir, --work-tree). Clear the tree with the review gate, then push."
 
 # Merge words anywhere in the command, not only after a `gh` word, so
@@ -73,6 +79,65 @@ is_merge() {
     [[ "${a%%\?*}" =~ (^|/)pulls/[^/]+/merge/?$ ]] && merge_path=1
   done
   (( merge_path && SHEPHERD_GH_WRITE ))
+}
+
+# The title, body, and body-file text of a `gh pr create|edit|comment`, or the
+# FILE of a `shepherd reply`. Returns 1 for any other command. It runs in a
+# subshell, so case-sensitive options (-B base vs -b body) stay apart.
+pr_text() {
+  local k a file="" found=0
+  shopt -u nocasematch
+  if [[ "${1##*/}" == shepherd.sh || "${1##*/}" == shepherd ]] && [[ "${2:-}" == reply ]]; then
+    file=${4:-}
+  else
+    shepherd_gh_parse "$@"
+    for (( k = 0; k < ${#SHEPHERD_GH_POS[@]}; k++ )); do
+      [[ "${SHEPHERD_GH_POS[k]}" == pr && "${SHEPHERD_GH_POS[k+1]:-}" =~ ^(create|edit|comment)$ ]] && found=1
+    done
+    (( found )) || return 1
+    for (( k = 1; k <= $#; k++ )); do
+      a=${!k}
+      case "$a" in
+        -t | --title | -b | --body) k=$((k + 1)); printf '%s\n' "${!k:-}" ;;
+        --title=* | --body=*) printf '%s\n' "${a#*=}" ;;
+        -F | --body-file) k=$((k + 1)); file=${!k:-} ;;
+        --body-file=*) file=${a#*=} ;;
+      esac
+    done
+  fi
+  [[ -n "$file" && -f "$file" ]] && cat "$file"
+  return 0
+}
+
+# The body lines of each heredoc in the call, so a body passed as
+# `--body "$(cat <<'EOF' ...)"` or written to a body file in the same call is
+# read.
+heredoc_bodies() {
+  local line end="" re='<<-?[[:space:]]*['\''"]?([A-Za-z_][A-Za-z0-9_]*)'
+  while IFS= read -r line; do
+    if [[ -n "$end" ]]; then
+      [[ "${line#"${line%%[![:space:]]*}"}" == "$end" ]] && { end=""; continue; }
+      printf '%s\n' "$line"
+    elif [[ "$line" =~ $re ]]; then
+      end=${BASH_REMATCH[1]}
+    fi
+  done <<<"$1"
+}
+
+# The first local-only path TEXT names, else nothing.
+local_only_ref() {
+  local rest=$1 m target ref
+  local re='docs/(proposals|diagnoses)/[A-Za-z0-9._/-]*[A-Za-z0-9_-]|\.git/shepherd|\.git/worktrees/|\.claude/worktrees/|_fleet/worktrees/|(^|[^A-Za-z0-9_./-])(state\.json|decisions\.md|brief\.md|plan\.md|source\.md)'
+  target=$(shepherd_get target_branch); ref=$target
+  git rev-parse -q --verify "origin/$target" >/dev/null && ref=origin/$target
+  while [[ "$rest" =~ $re ]]; do
+    m=${BASH_REMATCH[0]}
+    rest=${rest#*"$m"}
+    [[ -n "${BASH_REMATCH[3]}" ]] && m=${BASH_REMATCH[3]}
+    [[ "$m" == docs/* ]] && git cat-file -e "$ref:$m" 2>/dev/null && continue
+    echo "$m"
+    return
+  done
 }
 
 # A force push or a remote delete in `git push` words: the reason, else nothing.
@@ -174,11 +239,12 @@ is_state_path() {
 shopt -s nocasematch
 is_state_path "$PWD" && in_state=1 || in_state=0
 text=${cmd//[\'\"\\\{\},]/}
-(( in_state )) || [[ "$text" == *push* || "$text" == *merge* || "$text" == *config* || "$text" == *shepherd* || "$text" == *_githooks* ]] || exit 0
+(( in_state )) || [[ "$text" == *push* || "$text" == *merge* || "$text" == *config* || "$text" == *shepherd* || "$text" == *_githooks* \
+  || "$text" == *reply* || ( "$text" == *gh* && "$text" == *pr* ) ]] || exit 0
 shopt -u nocasematch
 shepherd_is_active || exit 0
 shepherd_split_command "$cmd"
-push=0 merge=0 bypass=0 moved=0 reason=""
+push=0 merge=0 bypass=0 moved=0 reason="" pr_cmd=0 pr_body=""
 shopt -s nocasematch
 for w in ${SHEPHERD_WORDS[@]+"${SHEPHERD_WORDS[@]}"}; do
   [[ "$w" == push ]] && push=1
@@ -199,12 +265,17 @@ for seg in ${SHEPHERD_SEGMENTS[@]+"${SHEPHERD_SEGMENTS[@]}"}; do
       done ;;
   esac
   is_merge "${argv[@]}" && merge=1
+  if body=$(pr_text "${argv[@]}"); then pr_cmd=1 pr_body+=$body$'\n'; fi
   is_gate_config_write "${argv[@]}" && reason=${reason:-$GATE_REASON}
 done
 shopt -u nocasematch
 
 (( merge )) && deny "$MERGE_REASON"
 [[ -n "$reason" ]] && deny "$reason"
+if (( pr_cmd )); then
+  ref=$(local_only_ref "$pr_body$(heredoc_bodies "$cmd")")
+  [[ -n "$ref" ]] && deny "$(printf "$PR_TEXT_REASON" "$ref")"
+fi
 (( push )) || exit 0
 (( bypass )) && deny "$VERIFY_REASON"
 
