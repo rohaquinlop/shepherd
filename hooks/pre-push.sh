@@ -18,7 +18,8 @@
 # gate is not installed), or the call has a `cd`, `pushd`, or `-C` (the push
 # may run where no gate is), does this hook check the push: it then denies a
 # `git push` that forces or deletes, and a call with a `push` word unless the
-# worktree is clean and HEAD's tree is the cleared tree.
+# worktree is clean, HEAD's tree is the cleared tree, and its acceptance files
+# match their acceptance commit.
 # Every other command, and every branch without state, passes through. A call
 # whose text names none of push, merge, config, shepherd, or _githooks, run
 # outside the shepherd dir, exits before any git command.
@@ -219,5 +220,7 @@ fi
 head_tree=$(git rev-parse 'HEAD^{tree}')
 cleared_tree=$(shepherd_get cleared_tree)
 [[ "$head_tree" == "$cleared_tree" ]] || deny "HEAD tree $head_tree is not cleared (cleared: ${cleared_tree:-none}). Run the review gate, or record an exempt delta with \`shepherd clear --exempt <class> --reason <why>\`, then push."
+refusal=$(shepherd_acceptance_refusal "$(shepherd_state_file)" HEAD)
+[[ -z "$refusal" ]] || deny "$refusal"
 
 exit 0

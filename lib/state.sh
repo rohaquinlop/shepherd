@@ -21,7 +21,7 @@
 # helpers move it on first use.
 
 SHEPHERD_ACTIVE_PHASES="study implement review push triage"
-SHEPHERD_WAIT_PHASES="waiting_reviewer waiting_ci waiting_review waiting_user waiting_merge done"
+SHEPHERD_WAIT_PHASES="waiting_reviewer waiting_ci waiting_review waiting_user waiting_merge handed_off done"
 SHEPHERD_MAX_STOP_BLOCKS=3
 SHEPHERD_LEAD_ACTIVE_PHASES="dispatching triage verifying"
 SHEPHERD_LEAD_WAIT_PHASES="waiting_fleet waiting_user done"
@@ -162,6 +162,22 @@ shepherd_get() {
 }
 
 shepherd_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# Why COMMIT may not be cleared or pushed: an acceptance file (state FILE's
+# `acceptance`) differs from the commit an acceptance-change decision approved,
+# else the acceptance commit. Prints nothing when it may. The git gate runs a
+# copy of this file.
+shepherd_acceptance_refusal() {
+  local base f changed=""
+  base=$(jq -r '.acceptance.approved // .acceptance.sha // empty' "$1")
+  [[ -n "$base" ]] || return 0
+  while IFS= read -r f; do
+    [[ "$(git rev-parse -q --verify "$base:$f")" == "$(git rev-parse -q --verify "$2:$f")" ]] \
+      || changed+="${changed:+, }$f"
+  done < <(jq -r '.acceptance.files[]' "$1")
+  [[ -z "$changed" ]] \
+    || echo "acceptance file $changed changed since its commit. Restore it, or record an acceptance-change decision."
+}
 
 # Low-level write: applies a jq filter to state.json atomically.
 shepherd_state_apply() {

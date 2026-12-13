@@ -145,6 +145,9 @@ ok "status names claude agents as the place to watch" '[[ "$(sh "$A" fleet statu
 ok "every claude call inherits the env, never the shell function" 'CLAUDE_CONFIG_DIR="$T/cfg" sh "$A" fleet status >/dev/null && [[ "$(sort -u "$FAKE/cfg.log")" == "$T/cfg" && ! -e "$FAKE/function.log" ]]'
 ok "self names the slice of its worktree" '[[ "$(sh "$(wt 2)" fleet self | jq -c "[.slug, .slice, .base]")" == '"'"'["plan",2,"fleet/plan/slice-1"]'"'"' ]]'
 ok "self fails outside a slice worktree" '! sh "$A" fleet self >/dev/null 2>&1'
+old=$(sess 4); sh "$(wt 4)" set phase=implement
+ok "handoff moves the slice session to the new session" \
+  'sh "$(wt 4)" handoff --model sonnet >/dev/null 2>&1 && [[ "$(sess 4)" != "$old" && "$(sess 4)" == "$(jq -r "[.[] | select(.name == \"shepherd-plan-slice-4\")] | sort_by(.startedAt) | last | .sessionId" "$FAKE/agents.json")" ]]'
 sh "$A" fleet base 2 main
 ok "base records a retargeted slice" '[[ "$(jq -r ".slices[\"2\"].base" "$rec")" == main ]]'
 ok "base refuses an unknown slice" '! sh "$A" fleet base 9 main 2>/dev/null'

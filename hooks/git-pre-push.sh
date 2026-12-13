@@ -8,6 +8,7 @@
 # has shepherd state here:
 #   - a delete is rejected: it drops the PR head reviewers read
 #   - the pushed commit's tree must be the tree the review gate cleared
+#   - its acceptance files must match their acceptance commit
 #   - the push must fast-forward the remote ref
 # Refs of branches without state pass through.
 # Args: remote name and URL. stdin: one "<local ref> <local sha> <remote ref> <remote sha>" per line.
@@ -44,6 +45,11 @@ while read -r lref lsha rref rsha; do
   cleared=$(jq -r '.cleared_tree // empty' "$file")
   if [[ "$tree" != "$cleared" ]]; then
     echo "shepherd: $lref tree $tree is not cleared (cleared: ${cleared:-none}). Run the review gate, then push." >&2
+    status=1; continue
+  fi
+  refusal=$(shepherd_acceptance_refusal "$file" "$lsha")
+  if [[ -n "$refusal" ]]; then
+    echo "shepherd: $lref: $refusal" >&2
     status=1; continue
   fi
   if [[ ! "$rsha" =~ ^0+$ ]] && ! git merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then

@@ -69,6 +69,46 @@ sh "$T/r" set phase=waiting_merge; ok "stop hook passes waiting_merge" '[[ -z "$
 sh "$T/r" set phase=implement; ok "stop hook blocks implement" 'stop | grep -q block'
 sh "$T/r" set phase=waiting_merge
 
+# 2b. handoff to an implementer session
+mkdir -p "$T/hb"; : >"$T/claude.log"
+cat >"$T/hb/claude" <<STUB
+#!/usr/bin/env bash
+if [[ "\$1" == agents ]]; then
+  [[ -f "$T/agents.json" ]] && cat "$T/agents.json" || echo '[]'; exit 0
+fi
+printf '%s\t%s\n' "\$PWD" "\$*" >>"$T/claude.log"
+jq -nc --arg name "\$3" --argjson t "\$(date +%s)000" '[{sessionId: "impl-1", name: \$name, startedAt: \$t, state: "working"}]' >"$T/agents.json"
+STUB
+chmod +x "$T/hb/claude"
+H="$T/h"; git -C "$T/r" worktree add -q -b feat/h "$H" main
+handoff() { (cd "$H" && PATH="$T/hb:$PATH" CLAUDE_CODE_SESSION_ID=planner-1 SHEPHERD_FLEET_START_TIMEOUT=2 bash "$CLI" "$@"); }
+sh "$H" init >/dev/null 2>&1; sh "$H" set phase=implement
+echo dirty >"$H/a.txt"; git -C "$H" add a.txt
+ok "handoff refuses uncommitted changes" '! handoff handoff --model sonnet >/dev/null 2>&1 && [[ ! -s "$T/claude.log" && "$(sh "$H" get phase)" == implement ]]'
+commit "$H" -m dirty
+ok "next never prints handoff without implementer_model" '! handoff next | grep -q "action: handoff"'
+printf 'b\n' >"$T/brief.md"; sh "$H" brief "$T/brief.md" >/dev/null; sh "$H" acceptance a.txt; sh "$H" set implementer_model=sonnet
+ok "next prints handoff once the brief and acceptance tests exist" 'handoff next | grep -q "action: handoff"'
+handoff handoff --model sonnet --reason "contained slice" >/dev/null 2>&1
+ok "handoff starts claude --bg --model sonnet in the worktree" 'grep -qE "^$H	--bg -n [^ ]+ --model sonnet /shepherd:run" "$T/claude.log"'
+ok "handoff sets handed_off, the role, and the model" '[[ "$(sh "$H" get phase) $(sh "$H" get role) $(sh "$H" get implementer_model)" == "handed_off implementer sonnet" ]]'
+ok "handoff records the new session in a decision" 'grep -q "^- \*\*Decision:\*\* session impl-1$" "$(sh "$H" dir)/decisions.md"'
+ok "stop hook passes handed_off" '[[ -z "$(jq -n --arg d "$H" "{cwd:\$d}" | bash "$HOOKS/stop.sh")" ]]'
+ok "next tells the planner to stop and another session to take over" \
+  'handoff next | grep -q "action: stop" && (cd "$H" && CLAUDE_CODE_SESSION_ID=impl-1 bash "$CLI" next) | grep -q "action: take-over"'
+ok "session start names the role" 'jq -n --arg d "$H" "{cwd:\$d}" | bash "$HOOKS/session-start.sh" | jq -r .hookSpecificOutput.additionalContext | grep -q "role: implementer on sonnet"'
+ok "a non-Opus implementer cannot record acceptance-change" '! sh "$H" decision --title acceptance-change --decision x --why y >/dev/null 2>&1'
+sh "$H" set phase=implement implementer_model=opus
+ok "an Opus implementer records acceptance-change" 'sh "$H" decision --title acceptance-change --decision x --why y'
+git -C "$H" -c user.name=t -c user.email=t@t commit -q --allow-empty -m e
+sh "$H" set phase=implement role:=null implementer_model:=null
+mkdir -p "$T/hf"; printf '#!/bin/sh\nexit 1\n' >"$T/hf/claude"; chmod +x "$T/hf/claude"
+ok "a failed start reverts the state" \
+  '! (cd "$H" && PATH="$T/hf:$PATH" bash "$CLI" handoff --model sonnet) >/dev/null 2>&1 && [[ "$(sh "$H" get phase)" == implement && -z "$(sh "$H" get role)" ]]'
+ok "the desktop app path prints the prompt and starts nothing" \
+  ': >"$T/claude.log"; (cd "$H" && PATH="$T/hb:$PATH" CLAUDE_CODE_ENTRYPOINT=claude-desktop bash "$CLI" handoff --model sonnet) | grep -q "^prompt: /shepherd:run" && [[ ! -s "$T/claude.log" && "$(sh "$H" get phase)" == handed_off ]]'
+git -C "$T/r" worktree remove --force "$H"
+
 # 3. after-merge
 pr_state OPEN; ok "after-merge refuses an unmerged PR" '! sh "$T/r" after-merge >/dev/null 2>&1 && [[ "$(git -C "$T/r" branch --show-current)" == feat/x ]]'
 git clone -q -b main "$T/origin.git" "$T/other"

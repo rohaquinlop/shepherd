@@ -16,7 +16,14 @@
 #   source FILE[#slice-N]              copy a write-up to source.md; #slice-N keeps only that slice
 #                                      plus the proposal's rules, impact map, decisions, recommendation
 #   brief FILE | plan FILE             copy FILE over brief.md or plan.md in the state dir
+#   acceptance FILE...                 record HEAD and the committed acceptance test files; clear and
+#                                      the push gate refuse a tree that changed them, unless a
+#                                      decision titled acceptance-change approved that HEAD
 #   scratch FILE                       copy FILE into the active diagnosis or proposal scratch dir
+#   handoff --model M [--reason TEXT]  start the implementer session on model M in this worktree
+#                                      (claude --bg; from the desktop app, print the prompt instead),
+#                                      set role=implementer and phase=handed_off; in a fleet slice the
+#                                      record's session moves to it
 #   review-start [--plan|--verify] [--escalate WHY]   reserve the next review in this round's budget
 #                                      and print the reviewer model; --plan uses the separate
 #                                      plan-review budget; --verify reserves an optional extra call
@@ -222,6 +229,13 @@ cmd_decision() {
   done
   [[ -n "$title" && -n "$decision" && -n "$why" ]] || die "decision needs --title, --decision and --why"
   require_active
+  if [[ "$title" == acceptance-change ]]; then
+    [[ "$(shepherd_get role)" != implementer || "$(shepherd_get implementer_model)" == *opus* ]] \
+      || die "acceptance-change: only an Opus session changes acceptance tests; run \`handoff --model opus --reason <why>\`"
+    [[ -n "$(shepherd_get acceptance)" ]] || die "no acceptance tests recorded"
+    [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "commit first; an acceptance-change decision approves HEAD"
+    shepherd_set "acceptance:=$(jq -c --arg h "$(git rev-parse HEAD)" '.acceptance + {approved: $h}' "$(shepherd_state_file)")"
+  fi
   {
     printf '\n## %s — %s\n\n' "$(shepherd_now)" "$title"
     printf -- '- **Decision:** %s\n- **Why:** %s\n' "$decision" "$why"
@@ -336,6 +350,70 @@ cmd_brief() { install_state_file brief.md "$1"; }
 
 cmd_plan() { install_state_file plan.md "$1"; }
 
+cmd_acceptance() {
+  require_active
+  local f name
+  local -a files=()
+  [[ $# -gt 0 ]] || die "acceptance needs the test files"
+  [[ -z "$(shepherd_get acceptance)" ]] \
+    || die "acceptance tests are already recorded; change them with a decision titled acceptance-change"
+  for f in "$@"; do
+    name=$(git ls-files --full-name -- "$f")
+    [[ -n "$name" ]] && git rev-parse -q --verify "HEAD:$name" >/dev/null || die "$f is not committed at HEAD"
+    git diff --quiet HEAD -- "$f" || die "$f has uncommitted changes; commit it first"
+    files+=("$name")
+  done
+  shepherd_set "acceptance:=$(jq -nc --arg s "$(git rev-parse HEAD)" '{sha: $s, files: $ARGS.positional}' --args "${files[@]}")"
+}
+
+handoff_revert() {
+  local before="$1"
+  shepherd_set "phase:=$(jq .phase <<<"$before")" "role:=$(jq .role <<<"$before")" \
+    "implementer_model:=$(jq .implementer_model <<<"$before")" "handoff_from:=$(jq .handoff_from <<<"$before")"
+}
+
+cmd_handoff() {
+  local model="" reason="planner handoff" root record="" n="" name before prompt session
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --model) [[ -n "${2:-}" ]] || die "handoff --model MODEL"; model="$2"; shift 2 ;;
+      --reason) [[ -n "${2:-}" ]] || die "handoff --reason TEXT"; reason="$2"; shift 2 ;;
+      *) die "handoff --model MODEL [--reason TEXT]" ;;
+    esac
+  done
+  [[ -n "$model" ]] || die "handoff --model MODEL [--reason TEXT]"
+  require_active
+  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "handoff: commit first; the implementer starts from HEAD"
+  root=$(shepherd_root)
+  name="shepherd-handoff-$(shepherd_branch | tr -c 'A-Za-z0-9-' '-')"
+  if record=$(fleet_find 'any(.slices[]; .worktree == $r)'); then
+    n=$(jq -r --arg r "$root" '.slices | to_entries[] | select(.value.worktree == $r) | .key' "$record")
+    name="shepherd-$(jq -r .slug "$record")-slice-$n"
+  fi
+  prompt="/shepherd:run resume this branch as the implementer on $model"
+  before=$(jq -c '{phase, role, implementer_model, handoff_from}' "$(shepherd_state_file)")
+  shepherd_set phase=handed_off role=implementer "implementer_model=$model" "handoff_from=${CLAUDE_CODE_SESSION_ID:-}"
+  if [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == claude-desktop ]]; then
+    if [[ -n "$record" ]] && ! fleet_write "$record" --arg n "$n" --arg s "$name" '.slices[$n] += {session: $s, dispatch: "external"}'; then
+      handoff_revert "$before"
+      die "cannot write the fleet record"
+    fi
+    cmd_decision --title "handoff to $model" --decision "desktop app session; bind it with fleet bind" --why "$reason"
+    printf 'mode: external\nworktree: %s\nmodel: %s\nprompt: %s\n' "$root" "$model" "$prompt"
+    return
+  fi
+  if ! session=$(fleet_bg "$root" "$name" "$prompt" --model "$model"); then
+    handoff_revert "$before"
+    die "cannot start the $model session; if a job named $name shows up later, stop it"
+  fi
+  if [[ -n "$record" ]]; then
+    fleet_write "$record" --arg n "$n" --arg s "$session" '.slices[$n].session = $s' \
+      || echo "shepherd: slice-$n runs as session $session; set .slices[\"$n\"].session to it in $record" >&2
+  fi
+  cmd_decision --title "handoff to $model" --decision "session $session" --why "$reason"
+  echo "handed off to $model as session $session"
+}
+
 cmd_scratch() {
   local file="$1" dest base
   [[ -n "$file" && -f "$file" ]] || die "scratch FILE"
@@ -350,7 +428,8 @@ cmd_scratch() {
 
 cmd_bundle() {
   require_active
-  local findings="" verified="" plan="" base_sha head merge_base reviewed issue pr out slug
+  local findings="" verified="" plan="" base_sha head merge_base reviewed issue pr out slug acceptance
+  local -a acceptance_files
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --plan) plan="$(shepherd_dir)/plan.md"; shift ;;
@@ -367,6 +446,7 @@ cmd_bundle() {
   reviewed=$(shepherd_get previous_candidate)
   issue=$(shepherd_get issue)
   pr=$(shepherd_get pr)
+  acceptance=$(jq -r '.acceptance.sha // empty' "$(shepherd_state_file)")
   out="$(dirname "$(shepherd_get policy_base_dir)")/bundle.md"
 
   {
@@ -411,6 +491,17 @@ cmd_bundle() {
       echo
       echo '```json'
       cmd_threads
+      echo '```'
+    fi
+    if [[ -n "$acceptance" ]]; then
+      mapfile -t acceptance_files < <(jq -r '.acceptance.files[]' "$(shepherd_state_file)")
+      echo
+      echo "## Acceptance tests: $acceptance"
+      echo
+      printf -- '- %s\n' "${acceptance_files[@]}"
+      echo
+      echo '```diff'
+      git diff --no-ext-diff --no-textconv "$acceptance" "$head" -- "${acceptance_files[@]/#/:(top)}"
       echo '```'
     fi
     if [[ -n "$verified" ]]; then
@@ -580,7 +671,7 @@ cmd_review_start() {
 
 cmd_clear() {
   require_active
-  local mode="" class="" reason="" tree candidate round
+  local mode="" class="" reason="" tree candidate round refusal
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --reviewed|--remediated) mode="${1#--}"; shift ;;
@@ -590,6 +681,8 @@ cmd_clear() {
     esac
   done
   [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "commit first; only a committed tree can be cleared"
+  refusal=$(shepherd_acceptance_refusal "$(shepherd_state_file)" HEAD)
+  [[ -z "$refusal" ]] || die "$refusal"
   tree=$(git rev-parse 'HEAD^{tree}')
 
   case "$mode" in
@@ -1056,9 +1149,15 @@ cmd_propose_session() {
 }
 
 run_gate() {
-  local tree cleared reviews max candidate covered pr
+  local tree cleared reviews max candidate covered pr refusal
   if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
     echo "action: commit"
+    return
+  fi
+  refusal=$(shepherd_acceptance_refusal "$(shepherd_state_file)" HEAD)
+  if [[ -n "$refusal" ]]; then
+    echo "action: work"
+    echo "reason: $refusal"
     return
   fi
   tree=$(git rev-parse 'HEAD^{tree}')
@@ -1096,7 +1195,7 @@ run_gate() {
 }
 
 cmd_next() {
-  local phase kind blocks reviews max pr after hosted
+  local phase kind blocks reviews max pr after hosted model
   echo "evidence: do this action only, then run next again"
   if shepherd_diagnose_active; then
     kind=$(jq -r '.kind // "diagnosis"' "$(shepherd_diagnose_file)")
@@ -1113,7 +1212,25 @@ cmd_next() {
   echo "phase: $phase"
   echo "stops_left: $(( SHEPHERD_MAX_STOP_BLOCKS - blocks < 0 ? 0 : SHEPHERD_MAX_STOP_BLOCKS - blocks ))"
   case "$phase" in
-    study|implement) echo "action: work" ;;
+    study|implement)
+      model=$(shepherd_get implementer_model)
+      if [[ -n "$model" && "$(shepherd_get role)" != implementer && -f "$(shepherd_dir)/brief.md" && -n "$(shepherd_get acceptance)" ]]; then
+        echo "action: handoff"
+        echo "model: $model"
+        echo "then: run handoff --model $model, then end the turn"
+      else
+        echo "action: work"
+      fi
+      ;;
+    handed_off)
+      if [[ -n "${CLAUDE_CODE_SESSION_ID:-}" && "$CLAUDE_CODE_SESSION_ID" == "$(shepherd_get handoff_from)" ]]; then
+        echo "action: stop"
+        echo "report: handed off to the $(shepherd_get implementer_model) session; end the turn"
+      else
+        echo "action: take-over"
+        echo "then: set phase=implement, then run next"
+      fi
+      ;;
     review|push) run_gate ;;
     triage)
       echo "action: triage"
@@ -1174,6 +1291,8 @@ case "$sub" in
   source) cmd_source "$@" ;;
   brief) cmd_brief "$@" ;;
   plan) cmd_plan "$@" ;;
+  acceptance) cmd_acceptance "$@" ;;
+  handoff) cmd_handoff "$@" ;;
   scratch) cmd_scratch "$@" ;;
   bundle) cmd_bundle "$@" ;;
   review-start) cmd_review_start "$@" ;;
