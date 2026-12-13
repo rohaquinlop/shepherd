@@ -3,7 +3,7 @@
 # git worktree. Sourced after lib/state.sh by scripts/shepherd.sh and the hooks.
 #
 # The record lives in the common git dir, so every worktree sees the same one:
-#   shepherd/_fleet/<slug>.json        dispatch; slices: title, depends, files, implementer, effort, base, branch, worktree, session, dispatch
+#   shepherd/_fleet/<slug>.json        dispatch; slices: title, depends, files, implementer, effort, base, branch, worktree, session, dispatch, stack
 #   shepherd/_fleet/worktrees/<slug>-slice-N/   the slice's worktree
 #
 # A dependent slice is stacked: it starts once each dependency is merged or
@@ -435,11 +435,33 @@ fleet_mechanical() {
     | not' >/dev/null
 }
 
+# Links each slice that just turned ready into a GitHub stack on the open PR of
+# the slice whose branch is its base, and records that PR as `.stack`. It
+# passes PR numbers only, so `gh stack link` pushes nothing; it never runs any
+# other `gh stack` command.
+fleet_link() {
+  local record="$1" rows="$2" changed="$3" n prs wt
+  for n in $(sed -En 's/^slice-([0-9]+): .* -> ready\/.*/\1/p' <<<"$changed"); do
+    jq -e --arg n "$n" '.slices[$n].stack == null' "$record" >/dev/null || continue
+    prs=$(jq -r --argjson n "$n" 'first(.[] | select(.slice == $n)) as $s
+      | first(.[] | select(.slice != $n and .branch == $s.base and .pr != null and .category != "merged"))
+      | "\(.pr) \($s.pr)"' <<<"$rows")
+    [[ -n "$prs" ]] || continue
+    wt=$(jq -r --arg n "$n" '.slices[$n].worktree' "$record")
+    if (cd "$wt" && gh stack link "${prs%% *}" "${prs#* }" >/dev/null 2>&1); then
+      fleet_write "$record" --arg n "$n" --argjson pr "${prs%% *}" '.slices[$n].stack = $pr' || exit 1
+      echo "linked slice-$n: #${prs#* } on #${prs%% *}"
+    else
+      echo "note: \`gh stack link ${prs}\` failed; slice-$n stays on its plain PR base"
+    fi
+  done
+}
+
 # Prints the changes that need the lead since `seen` (set by fleet_wait). A
 # move to ready or merged runs `fleet next` here and prints what it started;
 # it wakes the lead only when fleet_mechanical says it needs judgment.
 fleet_changed() {
-  local record="$1" rows now_rows changed old="$seen" out=""
+  local record="$1" rows now_rows changed old="$seen" out="" next
   rows=$(fleet_rows "$record") || exit 1
   now_rows=$(fleet_snapshot "$rows")
   [[ "$now_rows" != "$seen" ]] || return 1
@@ -456,9 +478,11 @@ fleet_changed() {
   # gated; those do not wake it.
   changed=$(grep -Ev '^slice-[0-9]+: (new|pending|gated|input|ready)/[^ ]* -> (running|pending|gated)/' <<<"$changed")
   [[ -n "$changed" ]] || return 1
+  out=$(fleet_link "$record" "$rows" "$changed") || exit 1
   if grep -Eq ' -> (ready|merged)/' <<<"$changed" && ! fleet_stacked "$rows"; then
-    out=$(fleet_next "$record") || exit 1
-    out=$(grep -vx 'nothing to dispatch' <<<"$out")
+    next=$(fleet_next "$record") || exit 1
+    next=$(grep -vx 'nothing to dispatch' <<<"$next")
+    [[ -z "$next" ]] || out+="${out:+$'\n'}$next"
   fi
   if fleet_mechanical "$changed" "$rows" "$old" "$out"; then
     [[ -z "$out" ]] || echo "$out"
@@ -680,6 +704,7 @@ fleet_card() {
     if [[ "$cat" == "input" || "$cat" == "ready" ]] && [[ -n "$merged_n" && "$base" != "$target" ]]; then
       echo "slice-$n $cat action: retarget"
       printf 'base: %s\ntarget: %s\n' "$base" "$target"
+      jq -r --arg n "$n" '.slices[$n].stack // empty | "stack: #\(.)"' "$record"
       retargeted=1
       [[ "$cat" == "input" ]] || continue
     elif [[ "$cat" == "ready" || "$cat" == "merged" ]]; then
