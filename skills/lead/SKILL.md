@@ -6,7 +6,7 @@ argument-hint: "<goal, issue, Jira key, or docs/proposals/<file>.md>"
 
 # shepherd: lead
 
-Implement a slice here when it fits in this session. Start a `/shepherd:run` session in its own worktree only when the slice needs its own context. Do not study the repo in this session, and do not read a slice log or the proposal's study (current state, impact map, assumptions). `propose-session` studies in its own session. On a wake, `fleet card` is the only slice evidence: follow the action it prints. You add judgment only where that action says a printed rule or decision may forbid the recommendation, where a slice needs a re-plan, or at the final check.
+Implement a slice here when it fits in this session. Start a `/shepherd:run` session in its own worktree only when the slice needs its own context. A slice with an `- **Implementer:**` line always runs in its own session, never here: its planner hands off to that model. Do not study the repo in this session, and do not read a slice log or the proposal's study (current state, impact map, assumptions). `propose-session` studies in its own session. On a wake, `fleet card` is the only slice evidence: follow the action it prints. You add judgment only where that action says a printed rule or decision may forbid the recommendation, where a slice needs a re-plan, or at the final check.
 
 The CLI is `../../scripts/shepherd.sh` relative to this skill's base directory. `$SHEPHERD` below means its absolute path; write it out in every call. Run it from the repository root of the main checkout. When the repository has more than one fleet, add `--fleet <slug>` (the proposal's file name without `.md`) after the subcommand of every fleet call except `start`.
 

@@ -77,9 +77,10 @@ Split the recommendation into **slices**. Each slice:
 - is one reviewable PR, with its scope and out of scope;
 - lists every file it changes or adds on a `- **Files:**` line, each in backticks, so `shepherd fleet` never runs two slices on the same file at once;
 - names the slices it depends on, so slices with no dependency between them can run in parallel;
+- sets `- **Implementer:** <model>[ effort <level>]` (effort: `low`, `medium`, `high`, `xhigh`, or `max`) only for a mechanical or contained slice (config, tests, docs, one helper), so a session on that model implements it after the planner; omit it for design, cross-cutting, or public-API slices, which keep today's model;
 - has acceptance criteria, each with the test that fails today and passes after.
 
-Heading format is fixed so `/shepherd:run <write-up>#slice-N` and `shepherd fleet` can find it: `### slice-N: <title>`, then `- **Depends on:** none` or `slice-N, …`, then `- **Files:**`.
+Heading format is fixed so `/shepherd:run <write-up>#slice-N` and `shepherd fleet` can find it: `### slice-N: <title>`, then `- **Depends on:** none` or `slice-N, …`, then `- **Files:**`, then the optional `- **Implementer:**`.
 
 ## 8. Finish
 
