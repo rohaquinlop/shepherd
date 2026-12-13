@@ -39,7 +39,9 @@
 #   wait-review [--timeout SECONDS]    block until a new PR review or comment lands
 #   wait-merge [--timeout SECONDS]     block until the PR is merged (exit 0) or closed (exit 4)
 #   wait-ci [--timeout SECONDS]        block until the PR's checks exist and finish: exit 0 green, 1 red
-#                                      (prints only failing or cancelled checks), 2 gh error, 3 timeout
+#                                      (prints only failing or cancelled checks), 2 gh error, 3 timeout;
+#                                      with no .github/workflows at HEAD, 3 once no check registers
+#                                      within SHEPHERD_CI_GRACE seconds (default 120)
 #   after-merge                        once merged: fetch, switch to the target branch, fast-forward
 #   prove-fails -- TEST COMMAND        run the command on the merge base with only the branch's changed
 #                                      test files copied in; exit 0 if it fails there, 1 if it passes
@@ -897,13 +899,25 @@ ci_settled() {
   jq -e 'length > 0 and all(.[]; .bucket != "pending")' <<<"$out" >/dev/null
 }
 
+# Like ci_settled, but succeeds as soon as any check is registered.
+ci_registered() {
+  ci_settled "$1" "$2"
+  jq -e 'length > 0' <<<"${!2}" >/dev/null
+}
+
 cmd_wait_ci() {
   require_active
-  local timeout=1800 pr checks="[]"
+  local timeout=1800 pr checks="[]" grace start=$SECONDS
   [[ "$1" == "--timeout" ]] && timeout="$2"
   pr=$(shepherd_get pr)
   [[ -n "$pr" ]] || die "no PR recorded"
-  if ! fleet_poll "$timeout" ci_settled "$pr" checks; then
+  grace=${SHEPHERD_CI_GRACE:-120}
+  (( grace < timeout )) || grace=$timeout
+  if [[ -z "$(git ls-tree -d HEAD -- .github/workflows)" ]] && ! fleet_poll "$grace" ci_registered "$pr" checks; then
+    echo "no checks registered on PR #$pr after ${grace}s, and HEAD has no .github/workflows: no CI configured"
+    exit 3
+  fi
+  if ! fleet_poll "$(( timeout - (SECONDS - start) ))" ci_settled "$pr" checks; then
     if jq -e 'length == 0' <<<"$checks" >/dev/null; then
       echo "no checks registered on PR #$pr after ${timeout}s"
     else

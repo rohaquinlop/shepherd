@@ -60,6 +60,14 @@ ok "wait-ci: prints only failing and cancelled checks" 'grep -q "https://ci/b" "
 ci_seq ""; wait_ci --timeout 0 >"$T/out"; ok "wait-ci: no checks past timeout exits 3" '[[ $? -eq 3 ]] && grep -q "no checks registered" "$T/out"'
 ci_seq "[]"; wait_ci --timeout 0 >"$T/out"; ok "wait-ci: an empty check list past timeout says no checks" '[[ $? -eq 3 ]] && grep -q "no checks registered" "$T/out"'
 ci_seq "[$(ci t pending)]"; wait_ci --timeout 0 >"$T/out"; ok "wait-ci: pending past timeout exits 3" '[[ $? -eq 3 ]] && grep -q "still pending" "$T/out"'
+ci_seq ""; (cd "$T/r" && SHEPHERD_CI_GRACE=0 SHEPHERD_FLEET_INTERVAL=0 timeout 20 bash "$CLI" wait-ci --timeout 1800) >"$T/out"
+ok "wait-ci: no workflows and no checks within the grace exits 3 at once" '[[ $? -eq 3 ]] && grep -q "no CI configured" "$T/out"'
+mkdir -p "$T/r/.github/workflows"; echo on: push >"$T/r/.github/workflows/ci.yml"; git -C "$T/r" add .github; commit "$T/r" -m ci
+ci_seq "" "[$(ci t pass)]"; SHEPHERD_CI_GRACE=0 wait_ci --timeout 5 >"$T/out"
+ok "wait-ci: with workflows it waits past the grace for checks" '[[ $? -eq 0 ]] && grep -q "CI green" "$T/out"'
+git -C "$T/r" rm -rq .github; commit "$T/r" -m no-ci
+ci_seq "[$(ci t pending)]" "[$(ci t pass)]"; SHEPHERD_CI_GRACE=0 wait_ci --timeout 5 >"$T/out"
+ok "wait-ci: no workflows but a check inside the grace waits for it" '[[ $? -eq 0 ]] && grep -q "CI green" "$T/out"'
 ci_seq ERR; wait_ci --timeout 5 >"$T/out" 2>&1
 ok "wait-ci: a gh error exits 2 with the error, not as no checks" '[[ $? -eq 2 ]] && grep -q "Bad credentials" "$T/out" && ! grep -q "no checks registered" "$T/out"'
 
