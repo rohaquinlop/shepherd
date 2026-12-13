@@ -38,6 +38,9 @@ ok "guard denies src" 'guard "$T/a" "$T/a/src.c" | grep -q deny'
 ok "propose refused while diagnosis active" '! sh "$T/a" propose start --slug idea 2>/dev/null'
 ok "propose status names active diagnosis" 'sh "$T/a" propose status | grep -q "diagnosis .probe. is active"'
 ok "propose end refused for a diagnosis" '! sh "$T/a" propose end 2>/dev/null && [[ -f "$T/a/.git/shepherd/_diagnose/active.json" ]]'
+ok "diagnose start excludes docs/diagnoses" 'git -C "$T/a" check-ignore -q docs/diagnoses/x.md && [[ ! -e "$T/a/.gitignore" ]]'
+sh "$T/a" diagnose start --slug probe >/dev/null
+ok "second diagnose start adds no duplicate" '[[ $(grep -cx "/docs/diagnoses/" "$T/a/.git/info/exclude") -eq 1 ]]'
 sh "$T/a" diagnose end >/dev/null
 
 # 2b. propose + guard
@@ -51,6 +54,9 @@ ok "proposal guard denies src" 'guard "$T/a" "$T/a/src.c" | grep -q "shepherd pr
 ok "proposal guard denies docs/diagnoses" 'guard "$T/a" "$T/a/docs/diagnoses/x.md" | grep -q deny'
 ok "diagnose end refused for a proposal" '! sh "$T/a" diagnose end 2>/dev/null'
 ok "diagnose start refused while proposal active" '! sh "$T/a" diagnose start --slug other 2>/dev/null'
+ok "propose start excludes docs/proposals" 'git -C "$T/a" check-ignore -q docs/proposals/x.md && [[ ! -e "$T/a/.gitignore" ]]'
+sh "$T/a" propose start --slug idea >/dev/null
+ok "second propose start adds no duplicate" '[[ $(grep -cx "/docs/proposals/" "$T/a/.git/info/exclude") -eq 1 ]]'
 sh "$T/a" propose end >/dev/null
 ok "proposal ended" '[[ ! -e "$T/a/.git/shepherd/_diagnose/active.json" && -f "$w" ]]'
 jq -n --arg s "$scr" '{slug:"old", writeup:"w", scratch:$s}' > "$T/a/.git/shepherd/_diagnose/active.json"
@@ -122,6 +128,7 @@ d1=$(sh "$T/wt1" init); d2=$(sh "$T/wt2" init); d3=$(sh "$T/wt3" init)
 ok "linked worktree dir" '[[ "$d1" == "$T/a/.git/worktrees/wt1/shepherd/w1" ]]'
 ok "detached worktrees distinct" '[[ "$d2" != "$d3" && -f "$d2/state.json" && -f "$d3/state.json" ]]'
 out=$(sh "$T/wt1" diagnose start --slug p); scr=$(sed -n 's/^scratch: //p' <<<"$out")
+ok "linked worktree ignores write-ups" 'git -C "$T/wt1" check-ignore -q docs/proposals/x.md && git -C "$T/wt1" check-ignore -q docs/diagnoses/x.md'
 ok "linked guard allows scratch" '[[ -z "$(guard "$T/wt1" "$scr/p.sh")" ]]'
 ok "linked guard denies src" 'guard "$T/wt1" "$T/wt1/src.c" | grep -q deny'
 ok "linked guard denies state dir" 'guard "$T/wt1" "$d1/state.json" | grep -q deny'
