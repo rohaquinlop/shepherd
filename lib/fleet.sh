@@ -19,6 +19,7 @@
 # calls a model.
 
 FLEET_RANK='{"ready":0,"input":1,"finished":2,"stalled":3,"running":4,"gated":5,"pending":6,"merged":7}'
+FLEET_EFFORT='^(low|medium|high|xhigh|max)$'
 FLEET_LANDED='def landed: .category == "merged" or (.category == "finished" and .commits == 0);'
 
 fleet_dir() { printf '%s/_fleet' "$(shepherd_common_base)"; }
@@ -281,7 +282,7 @@ fleet_slices() {
   parsed=$(fleet_parse "$1")
   bad=$(awk -F '\t' '$7 == "bad" { printf "slice-%s ", $1 }' <<<"$parsed")
   [[ -z "${bad// /}" ]] || die "missing Depends on or Files line: ${bad% }"
-  bad=$(awk -F '\t' '$6 != "" && $6 !~ /^(low|medium|high|xhigh|max)$/ { printf "slice-%s: unknown effort %s; ", $1, $6 }' <<<"$parsed")
+  bad=$(awk -F '\t' -v re="$FLEET_EFFORT" '$6 != "" && $6 !~ re { printf "slice-%s: unknown effort %s; ", $1, $6 }' <<<"$parsed")
   [[ -z "$bad" ]] || die "${bad%; } (use low, medium, high, xhigh, or max)"
   jq -Rn '
     [inputs | split("\t") | {key: .[0], value: {

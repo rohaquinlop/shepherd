@@ -103,6 +103,7 @@ ok "an Opus implementer records acceptance-change" 'sh "$H" decision --title acc
 git -C "$H" -c user.name=t -c user.email=t@t commit -q --allow-empty -m e
 sh "$H" set phase=implement role:=null implementer_model:=null
 mkdir -p "$T/hf"; printf '#!/bin/sh\nexit 1\n' >"$T/hf/claude"; chmod +x "$T/hf/claude"
+ok "handoff refuses an unknown effort" ': >"$T/claude.log"; handoff handoff --model sonnet --effort huge 2>&1 | grep -q "unknown effort huge" && [[ ! -s "$T/claude.log" && "$(sh "$H" get phase)" == implement ]]'
 sh "$H" set implementer_model=sonnet implementer_effort=low
 ok "next passes the effort to handoff" 'handoff next | grep -qx "then: run handoff --model sonnet --effort low, then end the turn"'
 : >"$T/claude.log"; handoff handoff --model sonnet --effort low >/dev/null 2>&1

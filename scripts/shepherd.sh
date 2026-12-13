@@ -386,6 +386,7 @@ cmd_handoff() {
     esac
   done
   [[ -n "$model" ]] || die "handoff --model MODEL [--effort LEVEL] [--reason TEXT]"
+  [[ -z "$effort" || "$effort" =~ $FLEET_EFFORT ]] || die "handoff: unknown effort $effort (use low, medium, high, xhigh, or max)"
   require_active
   [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "handoff: commit first; the implementer starts from HEAD"
   root=$(shepherd_root)
