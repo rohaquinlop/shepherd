@@ -419,14 +419,26 @@ fleet_stacked() {
     | any(.[]; (.category == "input" or .category == "ready") and (.base as $b | any($m[]; . == $b)))' <<<"$1" >/dev/null
 }
 
+# Prints each pending slice that cannot start now but could once every ready
+# slice is merged: only the user's merge moves it.
+fleet_merge_blocked() {
+  local rows="$1" target merged n
+  target=$(jq -r '.[0].target' <<<"$rows")
+  merged=$(jq -c 'map(if .category == "ready" then .category = "merged" else . end)' <<<"$rows")
+  for n in $(jq -r '.[] | select(.category == "pending") | .slice' <<<"$rows"); do
+    [[ -z "$(fleet_base "$rows" "$n" "$target")" && -n "$(fleet_base "$merged" "$n" "$target")" ]] && echo "$n"
+  done
+}
+
 # True when the changes need no judgment: every one is a move to ready or
-# merged, no slice is stacked on a merged branch, `fleet next` printed no app
-# start line, and the fleet did not just become all ready, merged, or
-# finished, nor all landed.
+# merged, no slice is stacked on a merged branch, no pending slice waits only
+# on a merge, `fleet next` printed no app start line, and the fleet did not
+# just become all ready, merged, or finished, nor all landed.
 fleet_mechanical() {
   local changed="$1" rows="$2" old="$3" out="$4"
   ! grep -Evq ' -> (ready|merged)/' <<<"$changed" || return 1
   ! fleet_stacked "$rows" || return 1
+  [[ -z "$(fleet_merge_blocked "$rows")" ]] || return 1
   [[ "$out" != *$'\t'* ]] || return 1
   jq -en --argjson a "$old" --argjson b "$rows" "$FLEET_LANDED"'
     def done: length > 0 and all(.[]; .category == "ready" or .category == "merged" or .category == "finished");
@@ -486,6 +498,7 @@ fleet_changed() {
   fi
   if fleet_mechanical "$changed" "$rows" "$old" "$out"; then
     [[ -z "$out" ]] || echo "$out"
+    handled+="${handled:+$'\n'}$changed"
     return 1
   fi
   echo "$changed"
@@ -496,10 +509,16 @@ fleet_changed() {
 # change made while the lead was busy between two waits is still reported. The
 # first wait compares against nothing, so it reports a slice already waiting.
 fleet_wait() {
-  local record="$1" timeout="${2:-1800}" seen
+  local record="$1" timeout="${2:-1800}" seen handled=""
   seen=$(jq -c '.seen // []' "$record")
   fleet_poll "$timeout" fleet_changed "$record" && return 0
-  echo "no fleet change after ${timeout}s"
+  if [[ -n "$handled" ]]; then
+    echo "handled without the lead:"
+    echo "$handled"
+    echo "no change needs the lead after ${timeout}s"
+  else
+    echo "no fleet change after ${timeout}s"
+  fi
   exit 3
 }
 
@@ -675,7 +694,7 @@ card_clip() {
 # The lead's only slice evidence on a wake. The study (current state, impact
 # map, assumptions) and the slice logs stay out: that re-read is the token cost.
 fleet_card() {
-  local record="$1" rows proposal n cat base target wt dir fields rec why merged_n commits question retargeted blocks
+  local record="$1" rows proposal n cat base target wt dir fields rec why merged_n commits question retargeted blocks blocked
   rows=$(fleet_rows "$record") || exit 1
   proposal=$(jq -r .proposal "$record")
   echo "evidence: this card only; do not read the study sections or a slice log"
@@ -686,6 +705,8 @@ fleet_card() {
   jq -r '
     "running: \(map(select(.category == "running")) | length) pending: \(map(select(.category == "pending")) | length) gated: \(map(select(.category == "gated")) | length)"
   ' <<<"$rows"
+  blocked=$(fleet_merge_blocked "$rows" | sed 's/^/slice-/' | paste -sd, -)
+  [[ -z "$blocked" ]] || echo "merge: $(jq -r '[.[] | select(.category == "ready")] | sort_by(.slice) | map("slice-\(.slice) (#\(.pr))") | join(" ")' <<<"$rows") then $blocked can start; action: tell the user"
   if jq -e 'any(.[]; .category == "input")' >/dev/null <<<"$rows"; then
     echo "verdict: $(proposal_verdict_line "$proposal")"
     echo "rules:"
