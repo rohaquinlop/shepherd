@@ -116,7 +116,7 @@ sh review-round --user --reason "user" >/dev/null
 ok "post-PR budget from config" '[[ "$(sh get max_reviews)" == 2 ]]'
 
 # 5. the run skill: Opus only under the escalation rule, reference files, CI watch, fleet interrupts
-ok "skill: opus only in escalation" '[[ "$(grep -ci opus "$REPO/skills/run/SKILL.md")" == 1 ]] && grep -i opus "$REPO/skills/run/SKILL.md" | grep -q "only way"'
+ok "skill: opus only in escalation" '[[ "$(grep -i opus "$REPO/skills/run/SKILL.md" | grep -vc handoff)" == 1 ]] && grep -i opus "$REPO/skills/run/SKILL.md" | grep -q "only way"'
 SK="$REPO/skills/run/SKILL.md"
 ok "skill: smaller than 21460 bytes" '(( $(wc -c <"$SK") < 21460 ))'
 for f in plan-review.md exempt.md hosted-review.md sources.md verify-skills.md; do

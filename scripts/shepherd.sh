@@ -394,16 +394,15 @@ cmd_handoff() {
   before=$(jq -c '{phase, role, implementer_model, handoff_from}' "$(shepherd_state_file)")
   shepherd_set phase=handed_off role=implementer "implementer_model=$model" "handoff_from=${CLAUDE_CODE_SESSION_ID:-}"
   if [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == claude-desktop ]]; then
-    if [[ -n "$record" ]] && ! fleet_write "$record" --arg n "$n" --arg s "$name" '.slices[$n].session = $s'; then
+    if [[ -n "$record" ]] && ! fleet_write "$record" --arg n "$n" --arg s "$name" '.slices[$n] += {session: $s, dispatch: "external"}'; then
       handoff_revert "$before"
       die "cannot write the fleet record"
     fi
-    cmd_decision --title "handoff to $model" --decision "session started from the desktop app" --why "$reason"
+    cmd_decision --title "handoff to $model" --decision "desktop app session; bind it with fleet bind" --why "$reason"
     printf 'mode: external\nworktree: %s\nmodel: %s\nprompt: %s\n' "$root" "$model" "$prompt"
     return
   fi
-  if ! session=$(since=$(date +%s); (cd "$root" && command claude --bg -n "$name" --model "$model" "$prompt" >/dev/null) \
-      && fleet_await_session "$name" "$since"); then
+  if ! session=$(fleet_bg "$root" "$name" "$prompt" --model "$model"); then
     handoff_revert "$before"
     die "cannot start the $model session; if a job named $name shows up later, stop it"
   fi

@@ -15,9 +15,9 @@
 # (whichever comes first), and the implementer from then on. A run that edits
 # only through Bash and never sets that phase counts as planner throughout. A
 # session that `handoff` started (its id in a "handoff to" decision) is the
-# implementer from its first line. A
-# shepherd:reviewer subagent is the reviewer, any other subagent is subagent,
-# and the fleet lead's session is the lead.
+# implementer from its first line. A shepherd:reviewer subagent is the
+# reviewer, any other subagent is subagent, and the fleet lead's session is
+# the lead.
 
 # USD per million tokens, from the claude-api skill (SKILL.md "Current Models", cached
 # 2026-11-03; shared/models.md for cache reads). Cache writes cost 1.25x input

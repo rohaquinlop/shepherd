@@ -180,7 +180,7 @@ fleet_await_session() {
 fleet_bg() {
   local wt="$1" name="$2" prompt="$3" since
   since=$(date +%s)
-  (cd "$wt" && command claude --bg -n "$name" "$prompt" >/dev/null) && fleet_await_session "$name" "$since"
+  (cd "$wt" && command claude --bg -n "$name" "${@:4}" "$prompt" >/dev/null) && fleet_await_session "$name" "$since"
 }
 
 fleet_ref() {
