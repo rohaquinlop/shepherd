@@ -188,7 +188,7 @@ the review needs a new review or an exemption.
 
 `next` prints the step. Do that, then run `$SHEPHERD next` again.
 
-On `push`, push the cleared commit. Never force-push. Do the `then:` line. Run the `watch:` line in the background: `$SHEPHERD wait-ci`. It waits until the PR has checks and they finish, and prints only the failing ones. Do not poll.
+On `push`, push the cleared commit. Never force-push. Do the `then:` line. Follow the `pr text:` line in the PR title, body, and every reply: the PreToolUse hook denies `gh pr create`, `gh pr edit`, `gh pr comment`, and `$SHEPHERD reply` when their text names a local-only path. Run the `watch:` line in the background: `$SHEPHERD wait-ci`. It waits until the PR has checks and they finish, and prints only the failing ones. Do not poll.
 
 On `triage`, run `$SHEPHERD threads` and read every thread before you decide. A comment is evidence, not an acceptance criterion. A valid one is fixed, reviewed, and pushed. An invalid one is replied with the evidence (`$SHEPHERD reply <comment-id> <file>`, then `$SHEPHERD resolve <thread-id>`). Write the reply to a file so quotes never reach the shell. One you cannot test is an interrupt. A design trade-off is settled as in *Decide by default*. When `hosted:` is not `none`, read `hosted-review.md` and follow it. When a hosted reviewer comments on a new head, `$SHEPHERD set hosted_rounds:=<previous value + 1>`.
 

@@ -1185,6 +1185,7 @@ run_gate() {
     echo "target: $(shepherd_get target_branch)"
     echo "then: push the cleared commit. When pr is none, open the PR against target and set pr:=<number>. Then set phase=waiting_ci and run watch in the background."
     echo "watch: wait-ci"
+    echo "pr text: the PR title, body, and replies cite only files on the target branch, issues, and URLs. Describe a proposal or diagnosis source in its own words (title, scope, acceptance criteria), never by its docs/proposals/ or docs/diagnoses/ path, slice number, or a state file (state.json, decisions.md, brief.md, plan.md, source.md)."
     return
   fi
   if [[ -z "$(shepherd_get policy_base_dir)" ]]; then

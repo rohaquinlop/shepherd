@@ -182,6 +182,7 @@ ok "accepting the tree does not need a verify call" 'nx clear --remediated --rea
 tree=$(git -C "$T/next" rev-parse 'HEAD^{tree}')
 nx set "cleared_tree=$tree" phase=push pr:=4 >/dev/null
 ok "next names the PR on a cleared tree" '[[ "$(nx next)" == *"action: push"* && "$(nx next)" == *"pr: 4"* && "$(nx next)" == *"watch: wait-ci"* ]]'
+ok "next push step prints the PR text rule" '[[ "$(nx next)" == *"pr text: "*"docs/proposals/"* ]]'
 nx set phase=triage >/dev/null
 ok "next names the triage step" '[[ "$(nx next)" == *"action: triage"* && "$(nx next)" == *"threads: threads"* && "$(nx next)" == *"hosted: none"* ]]'
 git init -q -b main "$T/bare"
