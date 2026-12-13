@@ -398,13 +398,14 @@ stack_ready() {
   slice_set "$1" 2 phase=done pr:="$3"
 }
 stack_of() { jq -r '.slices["2"].stack' "$1/.git/shepherd/_fleet/plan.json"; }
-ST="$T/st"; stack_ready "$ST" 51 52
-ok "a slice on the target branch runs no gh stack command" '! grep -q " 51$" "$FAKE/gh-stack.log" 2>/dev/null'
+links() { cat "$FAKE/gh-stack.log" 2>/dev/null | wc -l; }
+before=$(links); ST="$T/st"; stack_ready "$ST" 51 52
+ok "a slice on the target branch runs no gh stack command" '[[ $(links) -eq $before ]]'
 ok "a ready slice on a ready slice is linked and wait keeps waiting" '[[ "$(wait_rc "$ST")" == "linked slice-2: #52 on #51 no fleet change after 0s rc=3" && "$(tail -1 "$FAKE/gh-stack.log")" == "stack link 51 52" && "$(stack_of "$ST")" == 51 ]]'
 echo MERGED > "$FAKE/pr-51"; sh "$ST" fleet wait --timeout 0 >/dev/null
 ok "the card names the stack of a slice to retarget" 'sh "$ST" fleet card | grep -qx "stack: #51"'
 NS="$T/ns"; stack_ready "$NS" 61 62
-ok "without gh stack the wait prints one note and goes on" '[[ "$(FAKE_NO_STACK=1 wait_rc "$NS")" == "note: \`gh stack link 61 62\` failed (is the gh stack extension installed?); slice-2 stays on its plain PR base no fleet change after 0s rc=3" && "$(stack_of "$NS")" == null ]]'
+ok "without gh stack the wait prints one note and goes on" '[[ "$(FAKE_NO_STACK=1 wait_rc "$NS")" == "note: \`gh stack link 61 62\` failed; slice-2 stays on its plain PR base no fleet change after 0s rc=3" && "$(stack_of "$NS")" == null ]]'
 ok "no gh stack command but link runs" '[[ -s "$FAKE/gh-stack.log" ]] && ! grep -qv "^stack link [0-9]* [0-9]*$" "$FAKE/gh-stack.log"'
 
 echo "pass=$pass fail=$fail"; rm -rf "$T"

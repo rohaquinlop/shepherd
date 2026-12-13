@@ -452,7 +452,7 @@ fleet_link() {
       fleet_write "$record" --arg n "$n" --argjson pr "${prs%% *}" '.slices[$n].stack = $pr' || exit 1
       echo "linked slice-$n: #${prs#* } on #${prs%% *}"
     else
-      echo "note: \`gh stack link ${prs}\` failed (is the gh stack extension installed?); slice-$n stays on its plain PR base"
+      echo "note: \`gh stack link ${prs}\` failed; slice-$n stays on its plain PR base"
     fi
   done
 }
