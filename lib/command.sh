@@ -17,6 +17,7 @@
 # With --heredoc-data, a heredoc body is skipped unless its line runs a shell.
 
 SHEPHERD_SEP=$'\x1f'
+SHEPHERD_HEREDOC='(^|[^<])<<-?[[:space:]]*['\''"]?([A-Za-z_][A-Za-z0-9_]*)'
 _SHEPHERD_HIDDEN=$'\x1e\x1d\x1c\x1b\x1a\x19\x18'
 
 shepherd_split_command() {
@@ -85,7 +86,7 @@ _shepherd_protect() {
 # a shell.
 _shepherd_split_body() {
   local body="" line seg w k script=0 scripts="" skip="" drop=0 h=$_SHEPHERD_HIDDEN
-  local heredoc='(^|[^<])<<-?[[:space:]]*['\''"]?([A-Za-z_][A-Za-z0-9_]*)'
+  local heredoc=$SHEPHERD_HEREDOC
   local shell='(^|[[:space:];&|(])(bash|sh|zsh|dash|ksh|eval|source|\.)([[:space:]]|$)'
   local -a words flat
   _SHEPHERD_Q=""

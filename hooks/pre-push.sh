@@ -113,13 +113,13 @@ pr_text() {
 # `--body "$(cat <<'EOF' ...)"` or written to a body file in the same call is
 # read.
 heredoc_bodies() {
-  local line end="" re='<<-?[[:space:]]*['\''"]?([A-Za-z_][A-Za-z0-9_]*)'
+  local line end=""
   while IFS= read -r line; do
     if [[ -n "$end" ]]; then
       [[ "${line#"${line%%[![:space:]]*}"}" == "$end" ]] && { end=""; continue; }
       printf '%s\n' "$line"
-    elif [[ "$line" =~ $re ]]; then
-      end=${BASH_REMATCH[1]}
+    elif [[ "$line" =~ $SHEPHERD_HEREDOC ]]; then
+      end=${BASH_REMATCH[2]}
     fi
   done <<<"$1"
 }
@@ -127,7 +127,7 @@ heredoc_bodies() {
 # The first local-only path TEXT names, else nothing.
 local_only_ref() {
   local rest=$1 m target ref
-  local re='docs/(proposals|diagnoses)/[A-Za-z0-9._/-]*[A-Za-z0-9_-]|\.git/shepherd|\.git/worktrees/|\.claude/worktrees/|_fleet/worktrees/|(^|[^A-Za-z0-9_./-])(state\.json|decisions\.md|brief\.md|plan\.md|source\.md)'
+  local re='docs/(proposals|diagnoses)/[A-Za-z0-9._/-]*[A-Za-z0-9_-]|\.git/shepherd|\.git/worktrees/|\.claude/worktrees/|(^|[^A-Za-z0-9_./-])(state\.json|decisions\.md|brief\.md|plan\.md|source\.md)'
   target=$(shepherd_get target_branch); ref=$target
   git rev-parse -q --verify "origin/$target" >/dev/null && ref=origin/$target
   while [[ "$rest" =~ $re ]]; do
