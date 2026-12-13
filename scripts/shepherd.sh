@@ -545,11 +545,14 @@ cmd_bundle() {
 }
 
 # The reviewer's model for the call about to be made (call N of its sequence:
-# plan calls, or this round's calls). Opus only after an escalation, which needs
-# a previous call to escalate from. Calls 2+ of a plan review, and of round 1
-# before a PR, use Sonnet. Everything else uses the agent's default.
+# plan calls, or this round's calls). Opus after an escalation, which needs a
+# previous call to escalate from, and on call 1 of round 1 before a PR when the
+# implementer is not Opus: the verifier is at least as strong as the implementer.
+# Calls 2+ of a plan review, and of round 1 before a PR, use Sonnet. Everything
+# else uses the agent's default.
 review_model() {
-  local kind="$1" n="$2" escalate="$3"
+  local kind="$1" n="$2" escalate="$3" implementer
+  implementer=$(shepherd_get implementer_model)
   if [[ -n "$escalate" ]]; then
     [[ "$kind" == verify ]] || (( n > 1 )) || die "--escalate needs a previous call in this sequence to escalate from"
     echo opus
@@ -557,6 +560,9 @@ review_model() {
     echo sonnet
   elif [[ "$kind" == normal && "$(current_round)" == 1 && -z "$(shepherd_get pr)" ]] && (( n > 1 )); then
     echo sonnet
+  elif [[ "$kind" == normal && "$(current_round)" == 1 && -z "$(shepherd_get pr)" \
+    && -n "$implementer" && "$implementer" != *opus* ]]; then
+    echo opus
   else
     echo default
   fi
