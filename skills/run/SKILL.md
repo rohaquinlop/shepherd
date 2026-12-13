@@ -31,7 +31,6 @@ threads | reply COMMENT_ID FILE | resolve THREAD_ID
 wait-review [--timeout SECONDS]
 wait-ci [--timeout SECONDS]
 wait-merge [--timeout SECONDS] | after-merge
-source-commit FILE
 ```
 
 ## The contract
@@ -118,10 +117,7 @@ Before every phase change, run `$SHEPHERD set phase=<phase>`.
   `gh repo view --json isEmpty -q .isEmpty` prints `true`.
 - Init with the source: `$SHEPHERD init --issue N`, `--pr N`, or `--jira KEY`, plus `--url <link>`
   when there is one, and `--target <base>` for a fleet slice. Free text needs no flag.
-- For a diagnosis or proposal source, run `$SHEPHERD source-commit <path>` right after `init`. It
-  commits the write-up as the branch's first commit (`docs(proposals): <title>` or
-  `docs(diagnoses): <title>`) when it is untracked or modified, records a decision, and leaves it
-  alone when it is already committed or outside this worktree (a fleet slice).
+- A diagnosis or proposal write-up is a local file, never committed: do not stage it.
 - For Jira and pasted sources, write the story to a file outside this repository (title, description,
   acceptance criteria, and comments, verbatim), then `$SHEPHERD source <file>`. The review bundle
   reads `source.md`. GitHub issues are re-fetched live instead. Do not write into the state dir,

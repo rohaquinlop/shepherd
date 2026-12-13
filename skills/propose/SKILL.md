@@ -85,7 +85,7 @@ Heading format is fixed so `/shepherd:run <write-up>#slice-N` and `shepherd flee
 ## 8. Finish
 
 1. Complete the write-up in the shape of its template: verdict, idea, rules, current state, impact map, assumptions, verdict, options, recommendation, decisions, slices, open questions, next session.
-2. `$SHEPHERD propose end` to lift the guard. The write-up and scratch dir stay.
+2. `$SHEPHERD propose end` to lift the guard. The write-up and scratch dir stay. The write-up stays untracked: `propose start` adds `docs/proposals/` to the repository's local ignore file. Never commit it.
 3. Tell the user, in a few bullets: the verdict and its evidence, the recommendation and why, the slices and which can run in parallel, what is still open and who owns it, and the next step: `/shepherd:run <write-up path>` or `/shepherd:run <write-up path>#slice-1` in a new session. If `propose start` printed the no-commits note, put its bootstrap command first: it needs the user's yes.
 
 ## Never
