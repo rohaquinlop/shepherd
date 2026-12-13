@@ -551,17 +551,17 @@ cmd_bundle() {
 # Calls 2+ of a plan review, and of round 1 before a PR, use Sonnet. Everything
 # else uses the agent's default.
 review_model() {
-  local kind="$1" n="$2" escalate="$3" implementer
+  local kind="$1" n="$2" escalate="$3" implementer pre_pr=""
   implementer=$(shepherd_get implementer_model)
+  [[ "$kind" == normal && "$(current_round)" == 1 && -z "$(shepherd_get pr)" ]] && pre_pr=1
   if [[ -n "$escalate" ]]; then
     [[ "$kind" == verify ]] || (( n > 1 )) || die "--escalate needs a previous call in this sequence to escalate from"
     echo opus
   elif [[ "$kind" == plan ]] && (( n > 1 )); then
     echo sonnet
-  elif [[ "$kind" == normal && "$(current_round)" == 1 && -z "$(shepherd_get pr)" ]] && (( n > 1 )); then
+  elif [[ -n "$pre_pr" ]] && (( n > 1 )); then
     echo sonnet
-  elif [[ "$kind" == normal && "$(current_round)" == 1 && -z "$(shepherd_get pr)" \
-    && -n "$implementer" && "$implementer" != *opus* ]]; then
+  elif [[ -n "$pre_pr" && -n "$implementer" && "$implementer" != *opus* ]]; then
     echo opus
   else
     echo default
