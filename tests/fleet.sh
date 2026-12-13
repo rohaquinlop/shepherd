@@ -203,6 +203,7 @@ picked() { jq -c '[.slices | to_entries[] | select(.value.session != null and .v
 gates() { jq -r '[.slices[] | .gate // "-"] | join(" ")' "$1/.git/shepherd/_fleet/plan.json"; }
 gate_rc() { { sh "$1" fleet gate --timeout 0; echo "rc=$?"; } | xargs; }
 quiet() { [[ "$({ sh "$1" fleet wait --timeout 0; echo "rc=$?"; } | xargs)" == "no fleet change after 0s rc=3" ]]; }
+calm() { [[ "$({ sh "$1" fleet wait --timeout 0; echo "rc=$?"; } | xargs)" == "handled without the lead: "*" no change needs the lead after 0s rc=3" ]]; }
 xstart() { repo "$1"; CLAUDE_CODE_ENTRYPOINT=claude-desktop sh "$1" fleet start "$P" "${@:2}"; }
 slice_wt() { jq -r --arg n "$2" '.slices[$n].worktree' "$1/.git/shepherd/_fleet/plan.json"; }
 slice_set() { local r="$1" n="$2"; shift 2; (cd "$(slice_wt "$r" "$n")" && bash "$CLI" init >/dev/null && bash "$CLI" set "$@"); }
@@ -234,7 +235,7 @@ slice_done "$E"
 enext=$(sh "$E" fleet next)
 ok "next opens a stacked gated slice on its dependency and prints no start line" '[[ "$enext" == "opened slice-2 on fleet/plan/slice-1" && "$(git -C "$(ewt 2)" rev-parse HEAD)" == "$(git -C "$(ewt 1)" rev-parse HEAD)" && "$(gates "$E")" == "open open closed open closed" ]]'
 ok "an opened gate releases its session with the base" '[[ "$(gate_rc "$(ewt 2)")" == "gate open: base fleet/plan/slice-1 rc=0" ]]'
-ok "the lead opening a gate does not wake it" 'quiet "$E"'
+ok "the lead opening a gate does not wake it" 'calm "$E"'
 ok "both modes pick the same slices, next keeps app dispatch without the env" '[[ "$(picked "$E")" == "$(picked "$F")" && "$(picked "$F")" == *slice-1* && ! -e "$FAKE/forbidden.log" ]]'
 K="$T/k"; xstart "$K" --max 1 >/dev/null
 ok "a free slice stays gated while slots are full" '[[ "$(gates "$K")" == "open closed closed closed closed" ]]'
@@ -363,18 +364,20 @@ wait_rc() { { sh "$1" fleet wait --timeout 0; echo "rc=$?"; } | xargs; }
 M="$T/m"; repo "$M"; sh "$M" fleet start "$P" --max 3 >/dev/null; sh "$M" fleet wait --timeout 0 >/dev/null
 git -C "$(slice_wt "$M" 1)" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
 slice_set "$M" 1 phase=done pr:=31
-ok "a slice turning ready starts its dependent and wait keeps waiting" '[[ "$(wait_rc "$M")" == "dispatched slice-2 on fleet/plan/slice-1 ("*") no fleet change after 0s rc=3" ]]'
+ok "a ready slice that blocks a pending slice wakes the lead after starting its dependent" '[[ "$(wait_rc "$M")" == "slice-1: running/- -> ready/done dispatched slice-2 on fleet/plan/slice-1 ("*") rc=0" ]]'
+ok "the card names the merge that unblocks it" 'sh "$M" fleet card | grep -qx "merge: slice-1 (#31) then slice-3 can start; action: tell the user"'
 echo MERGED > "$FAKE/pr-31"
-ok "a merge runs fleet next and wait keeps waiting" '[[ "$(wait_rc "$M")" == "dispatched slice-3 on main ("*") no fleet change after 0s rc=3" ]]'
+ok "a merge runs fleet next and wait keeps waiting" '[[ "$(wait_rc "$M")" == "dispatched slice-3 on main ("*") handled without the lead: slice-1: ready/done -> merged/done no change needs the lead after 0s rc=3" ]]'
 slice_set "$M" 2 phase=done pr:=32
 ok "a ready slice stacked on a merged branch wakes the lead without next" '[[ "$(wait_rc "$M")" == "slice-2: running/- -> ready/done rc=0" ]]'
 mkdir "$T/p2"; printf '### slice-1: x\n- **Depends on:** none\n- **Files:** `a`\n### slice-2: y\n- **Depends on:** none\n- **Files:** `b`\n' > "$T/p2/plan.md"
 N="$T/n"; repo "$N"; sh "$N" fleet start "$T/p2/plan.md" >/dev/null; sh "$N" fleet wait --timeout 0 >/dev/null
-slice_set "$N" 1 phase=done pr:=41; quiet "$N"
+slice_set "$N" 1 phase=done pr:=41
+ok "a timeout names the changes it handled without the lead" '[[ "$(wait_rc "$N")" == "handled without the lead: slice-1: running/- -> ready/done no change needs the lead after 0s rc=3" ]]'
 slice_set "$N" 2 phase=done pr:=42
 ok "the first time every slice is ready wakes the lead" '[[ "$(wait_rc "$N")" == "slice-2: running/- -> ready/done rc=0" ]]'
 echo MERGED > "$FAKE/pr-41"
-ok "a merge after the report stays quiet" 'quiet "$N"'
+ok "a merge after the report stays quiet" 'calm "$N"'
 echo MERGED > "$FAKE/pr-42"
 ok "the last merge wakes the lead" '[[ "$(wait_rc "$N")" == "slice-2: ready/done -> merged/done rc=0" ]]'
 
@@ -401,11 +404,11 @@ stack_of() { jq -r '.slices["2"].stack' "$1/.git/shepherd/_fleet/plan.json"; }
 links() { cat "$FAKE/gh-stack.log" 2>/dev/null | wc -l; }
 before=$(links); ST="$T/st"; stack_ready "$ST" 51 52
 ok "a slice on the target branch runs no gh stack command" '[[ $(links) -eq $before ]]'
-ok "a ready slice on a ready slice is linked and wait keeps waiting" '[[ "$(wait_rc "$ST")" == "linked slice-2: #52 on #51 no fleet change after 0s rc=3" && "$(tail -1 "$FAKE/gh-stack.log")" == "stack link 51 52" && "$(stack_of "$ST")" == 51 ]]'
+ok "a ready slice on a ready slice is linked" '[[ "$(wait_rc "$ST")" == "slice-2: pending/- -> ready/done linked slice-2: #52 on #51 rc=0" && "$(tail -1 "$FAKE/gh-stack.log")" == "stack link 51 52" && "$(stack_of "$ST")" == 51 ]]'
 echo MERGED > "$FAKE/pr-51"; sh "$ST" fleet wait --timeout 0 >/dev/null
 ok "the card names the stack of a slice to retarget" 'sh "$ST" fleet card | grep -qx "stack: #51"'
 NS="$T/ns"; stack_ready "$NS" 61 62
-ok "without gh stack the wait prints one note and goes on" '[[ "$(FAKE_NO_STACK=1 wait_rc "$NS")" == "note: \`gh stack link 61 62\` failed; slice-2 stays on its plain PR base no fleet change after 0s rc=3" && "$(stack_of "$NS")" == null ]]'
+ok "without gh stack the wait prints one note and goes on" '[[ "$(FAKE_NO_STACK=1 wait_rc "$NS")" == "slice-2: pending/- -> ready/done note: \`gh stack link 61 62\` failed; slice-2 stays on its plain PR base rc=0" && "$(stack_of "$NS")" == null ]]'
 ok "no gh stack command but link runs" '[[ -s "$FAKE/gh-stack.log" ]] && ! grep -qv "^stack link [0-9]* [0-9]*$" "$FAKE/gh-stack.log"'
 
 echo "pass=$pass fail=$fail"; rm -rf "$T"
