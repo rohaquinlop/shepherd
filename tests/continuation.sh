@@ -103,6 +103,12 @@ ok "an Opus implementer records acceptance-change" 'sh "$H" decision --title acc
 git -C "$H" -c user.name=t -c user.email=t@t commit -q --allow-empty -m e
 sh "$H" set phase=implement role:=null implementer_model:=null
 mkdir -p "$T/hf"; printf '#!/bin/sh\nexit 1\n' >"$T/hf/claude"; chmod +x "$T/hf/claude"
+sh "$H" set implementer_model=sonnet implementer_effort=low
+ok "next passes the effort to handoff" 'handoff next | grep -qx "then: run handoff --model sonnet --effort low, then end the turn"'
+: >"$T/claude.log"; handoff handoff --model sonnet --effort low >/dev/null 2>&1
+ok "handoff --effort starts claude with that effort" 'grep -qE "^$H	--bg -n [^ ]+ --model sonnet --effort low /shepherd:run" "$T/claude.log" && [[ "$(sh "$H" get implementer_effort)" == low ]]'
+git -C "$H" -c user.name=t -c user.email=t@t commit -q --allow-empty -m f
+sh "$H" set phase=implement role:=null implementer_model:=null implementer_effort:=null
 ok "a failed start reverts the state" \
   '! (cd "$H" && PATH="$T/hf:$PATH" bash "$CLI" handoff --model sonnet) >/dev/null 2>&1 && [[ "$(sh "$H" get phase)" == implement && -z "$(sh "$H" get role)" ]]'
 ok "the desktop app path prints the prompt and starts nothing" \

@@ -20,7 +20,8 @@
 #                                      the push gate refuse a tree that changed them, unless a
 #                                      decision titled acceptance-change approved that HEAD
 #   scratch FILE                       copy FILE into the active diagnosis or proposal scratch dir
-#   handoff --model M [--reason TEXT]  start the implementer session on model M in this worktree
+#   handoff --model M [--effort LEVEL] [--reason TEXT]
+#                                      start the implementer session on model M in this worktree
 #                                      (claude --bg; from the desktop app, print the prompt instead),
 #                                      set role=implementer and phase=handed_off; in a fleet slice the
 #                                      record's session moves to it
@@ -369,19 +370,22 @@ cmd_acceptance() {
 handoff_revert() {
   local before="$1"
   shepherd_set "phase:=$(jq .phase <<<"$before")" "role:=$(jq .role <<<"$before")" \
-    "implementer_model:=$(jq .implementer_model <<<"$before")" "handoff_from:=$(jq .handoff_from <<<"$before")"
+    "implementer_model:=$(jq .implementer_model <<<"$before")" "implementer_effort:=$(jq .implementer_effort <<<"$before")" \
+    "handoff_from:=$(jq .handoff_from <<<"$before")"
 }
 
 cmd_handoff() {
-  local model="" reason="planner handoff" root record="" n="" name before prompt session
+  local model="" effort="" reason="planner handoff" root record="" n="" name before prompt session
+  local -a flags
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --model) [[ -n "${2:-}" ]] || die "handoff --model MODEL"; model="$2"; shift 2 ;;
+      --effort) [[ -n "${2:-}" ]] || die "handoff --effort LEVEL"; effort="$2"; shift 2 ;;
       --reason) [[ -n "${2:-}" ]] || die "handoff --reason TEXT"; reason="$2"; shift 2 ;;
-      *) die "handoff --model MODEL [--reason TEXT]" ;;
+      *) die "handoff --model MODEL [--effort LEVEL] [--reason TEXT]" ;;
     esac
   done
-  [[ -n "$model" ]] || die "handoff --model MODEL [--reason TEXT]"
+  [[ -n "$model" ]] || die "handoff --model MODEL [--effort LEVEL] [--reason TEXT]"
   require_active
   [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "handoff: commit first; the implementer starts from HEAD"
   root=$(shepherd_root)
@@ -391,18 +395,23 @@ cmd_handoff() {
     name="shepherd-$(jq -r .slug "$record")-slice-$n"
   fi
   prompt="/shepherd:run resume this branch as the implementer on $model"
-  before=$(jq -c '{phase, role, implementer_model, handoff_from}' "$(shepherd_state_file)")
-  shepherd_set phase=handed_off role=implementer "implementer_model=$model" "handoff_from=${CLAUDE_CODE_SESSION_ID:-}"
+  before=$(jq -c '{phase, role, implementer_model, implementer_effort, handoff_from}' "$(shepherd_state_file)")
+  shepherd_set phase=handed_off role=implementer "implementer_model=$model" \
+    "implementer_effort:=$(jq -n --arg e "$effort" 'if $e == "" then null else $e end')" "handoff_from=${CLAUDE_CODE_SESSION_ID:-}"
   if [[ "${CLAUDE_CODE_ENTRYPOINT:-}" == claude-desktop ]]; then
     if [[ -n "$record" ]] && ! fleet_write "$record" --arg n "$n" --arg s "$name" '.slices[$n] += {session: $s, dispatch: "external"}'; then
       handoff_revert "$before"
       die "cannot write the fleet record"
     fi
     cmd_decision --title "handoff to $model" --decision "desktop app session; bind it with fleet bind" --why "$reason"
-    printf 'mode: external\nworktree: %s\nmodel: %s\nprompt: %s\n' "$root" "$model" "$prompt"
+    printf 'mode: external\nworktree: %s\nmodel: %s\n' "$root" "$model"
+    [[ -n "$effort" ]] && printf 'effort: %s\n' "$effort"
+    printf 'prompt: %s\n' "$prompt"
     return
   fi
-  if ! session=$(fleet_bg "$root" "$name" "$prompt" --model "$model"); then
+  flags=(--model "$model")
+  [[ -n "$effort" ]] && flags+=(--effort "$effort")
+  if ! session=$(fleet_bg "$root" "$name" "$prompt" "${flags[@]}"); then
     handoff_revert "$before"
     die "cannot start the $model session; if a job named $name shows up later, stop it"
   fi
@@ -1195,7 +1204,7 @@ run_gate() {
 }
 
 cmd_next() {
-  local phase kind blocks reviews max pr after hosted model
+  local phase kind blocks reviews max pr after hosted model effort
   echo "evidence: do this action only, then run next again"
   if shepherd_diagnose_active; then
     kind=$(jq -r '.kind // "diagnosis"' "$(shepherd_diagnose_file)")
@@ -1217,7 +1226,8 @@ cmd_next() {
       if [[ -n "$model" && "$(shepherd_get role)" != implementer && -f "$(shepherd_dir)/brief.md" && -n "$(shepherd_get acceptance)" ]]; then
         echo "action: handoff"
         echo "model: $model"
-        echo "then: run handoff --model $model, then end the turn"
+        effort=$(shepherd_get implementer_effort)
+        echo "then: run handoff --model $model${effort:+ --effort $effort}, then end the turn"
       else
         echo "action: work"
       fi
