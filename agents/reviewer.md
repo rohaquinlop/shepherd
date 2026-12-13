@@ -42,9 +42,10 @@ candidate working tree.
 2. Public API and behavior: breaking changes, changed defaults, behavior moved for users who are not
    hitting the problem.
 3. Correctness: bugs, missed edge cases, error paths, concurrency, security.
-4. Tests: does a test fail without the change and pass with it? Are new paths covered? When the
-   bundle lists a verify skill for the changed paths, are its result and evidence present, and do
-   they show the user's path, not internal setters?
+4. Tests: does a test fail without the change and pass with it? Are new paths covered? Are the
+   acceptance tests unchanged and passing? When the bundle lists a verify skill for the changed
+   paths, are its result and evidence present, and do they show the user's path, not internal
+   setters?
 5. Docs: do user-facing changes update the docs the repo keeps?
 6. Code quality against the repo's own rules: idiom, duplication, needless complexity.
 7. Shortcuts: a local patch that leaves a sibling doing the same job inconsistent, duplicates an

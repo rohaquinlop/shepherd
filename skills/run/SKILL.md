@@ -171,7 +171,7 @@ Run before every push, unless the delta is exempt (see `exempt.md` in this skill
      if it is unsettled (see *Interrupts*).
    - Escalation: if the call returned a `DECISION:` line, or a valid finding on scope, public API,
      or design (rubric items 1–2, or plan items 1–3), pass `--escalate "<that finding in one line>"` to the next `review-start` in this
-     round (or plan review). It is the only way the next call runs on Opus.
+     round (or plan review). It is the only way the next call runs on Opus, besides call 1 of round 1 before a PR when `implementer_model` is set and is not Opus.
 7. Run `$SHEPHERD next` and do that action. On `triage-review`, take the first that applies:
    `current at <sha>` or every finding dismissed → `$SHEPHERD clear --reviewed`. An exempt delta
    (`exempt.md`) → `$SHEPHERD clear --exempt`. When `next` says `ask`, the budget is spent and the

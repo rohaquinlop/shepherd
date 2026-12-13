@@ -104,7 +104,16 @@ ok "no Opus without escalation" '[[ $(grep -c "model opus" "$(sh dir)/decisions.
 echo plan >"$(sh dir)/plan.md"; sh policy-base add >/dev/null
 ok "plan call 1 default" '[[ "$(model --plan)" == default ]]'
 ok "plan call 2 opus after escalate" '[[ "$(model --plan --escalate "design gap")" == opus ]]'
+sh set plan_reviews:=0 implementer_model=sonnet >/dev/null
+ok "plan call 1 with a sonnet implementer default" '[[ "$(model --plan)" == default ]]'
 sh policy-base remove
+sh set reviews:=0 max_reviews:=2 >/dev/null
+ok "call 1 opus with a sonnet implementer" '[[ "$(model)" == opus ]]'
+ok "call 2 sonnet with a sonnet implementer" '[[ "$(model)" == sonnet ]]'
+ok "opus call 1 keeps the budget" '[[ "$(sh get max_reviews)" == 2 && "$(sh get reviews)" == 2 ]]'
+sh set reviews:=0 implementer_model=claude-opus-5-5 >/dev/null
+ok "call 1 default with an opus implementer" '[[ "$(model)" == default ]]'
+sh set reviews:=0 max_reviews:=3 implementer_model:=null >/dev/null
 
 # 4. post-PR budget
 sh set "pr:=7" "round_reopenable:=true"
@@ -114,6 +123,9 @@ ok "post-PR call default" '[[ "$(model)" == default ]]'
 config '{"max_reviews_after_pr": 2}'
 sh review-round --user --reason "user" >/dev/null
 ok "post-PR budget from config" '[[ "$(sh get max_reviews)" == 2 ]]'
+sh set implementer_model=sonnet >/dev/null
+ok "post-PR call 1 with a sonnet implementer default" '[[ "$(model)" == default ]]'
+sh set implementer_model:=null >/dev/null
 
 # 5. the run skill: Opus only under the escalation rule, reference files, CI watch, fleet interrupts
 ok "skill: opus only in escalation" '[[ "$(grep -i opus "$REPO/skills/run/SKILL.md" | grep -vc handoff)" == 1 ]] && grep -i opus "$REPO/skills/run/SKILL.md" | grep -q "only way"'
@@ -123,6 +135,7 @@ for f in plan-review.md exempt.md hosted-review.md sources.md verify-skills.md; 
   ok "skill: names and ships $f" 'grep -q "\`$f\`" "$SK" && [[ -s "$REPO/skills/run/$f" ]]'
 done
 ok "reviewer: rubric names verify-skill evidence" 'grep -q "result and evidence present" "$REPO/agents/reviewer.md"'
+ok "reviewer: rubric checks acceptance tests unchanged and passing" 'grep -q "acceptance tests unchanged and passing" "$REPO/agents/reviewer.md"'
 ok "verify-skills: committed before a fleet slice uses it" 'grep -q "must be committed" "$REPO/skills/run/verify-skills.md" && grep -q "fleet slice" "$REPO/skills/run/verify-skills.md"'
 ok "skill: CI wait is wait-ci, not gh pr checks --watch" 'grep -qF "Run the \`watch:\` line in the background: \`\$SHEPHERD wait-ci\`" "$SK" && ! grep -q "gh pr checks" "$SK"'
 ok "skill: a turn starts with next" 'grep -q "run \`\$SHEPHERD next\`" "$SK"'
