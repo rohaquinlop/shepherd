@@ -67,6 +67,7 @@ Not feasible: the refuted assumption or the rule it breaks, and what would make 
 
 - **Depends on:** <none | slice-N, slice-M>
 - **Files:** <`path`, `path` (new)>
+- **Implementer:** <optional: a model, e.g. `sonnet effort low`, for a mechanical or contained slice (config, tests, docs, one helper); omit the line for design, cross-cutting, or public-API slices>
 - **Scope:** <what changes, and the files>
 - **Out of scope:** <what does not>
 

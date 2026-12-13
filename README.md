@@ -13,7 +13,9 @@ study → brief → implement → targeted checks → **fresh read-only review (
 
 For a proposal slice with acceptance criteria, the planner first writes one failing test per criterion, proves each with `prove-fails`, commits them, and records them with `shepherd.sh acceptance <test files>`. `clear` and the push gate then refuse a tree that changes those files, unless a decision titled `acceptance-change` approved that commit. The review bundle shows the files and their diff since that commit.
 
-When `implementer_model` is set in `state.json`, `next` then says `handoff`: `shepherd.sh handoff --model <model> [--reason TEXT]` starts a new main session on that model in the worktree (`claude --bg --model`), sets `role=implementer` and `phase=handed_off`, and, in a fleet slice, moves the slice's session to it. The implementer hands back with `handoff --model opus` after 2 failed review or CI rounds, or when an acceptance test must change; after a handoff only an Opus session may record `acceptance-change`.
+A proposal slice can name its implementer with an optional `- **Implementer:** <model>[ effort <level>]` line after `- **Files:**` (effort: `low`, `medium`, `high`, `xhigh`, or `max`; `fleet start` refuses any other). Set it only for a mechanical or contained slice. The planner still runs on your model and sets `implementer_model` (and `implementer_effort`) from it; the lead never implements such a slice in its own session. No line keeps today's behavior.
+
+When `implementer_model` is set in `state.json`, `next` then says `handoff`: `shepherd.sh handoff --model <model> [--effort LEVEL] [--reason TEXT]` starts a new main session on that model in the worktree (`claude --bg --model`), sets `role=implementer` and `phase=handed_off`, and, in a fleet slice, moves the slice's session to it. The implementer hands back with `handoff --model opus` after 2 failed review or CI rounds, or when an acceptance test must change; after a handoff only an Opus session may record `acceptance-change`.
 
 The design follows the PR workflow in [pydantic-ai](https://github.com/pydantic/pydantic-ai) (`.agents/skills/pushing-commits-to-the-repo`): one agent writes the code, a separate agent with no chat history reviews it against the target branch's rules, and both iterate locally before CI and humans see the change.
 
@@ -220,7 +222,7 @@ Per worktree, in `shepherd/_githooks/` under the same git dir: the git gate's ho
 
 Per worktree, for an active diagnosis or proposal (one at a time), in `shepherd/_diagnose/` under the same git dir: `active.json` (turns the guard on; `kind` says which) and `scratch/<slug>/` for probes. The write-up itself is in `docs/diagnoses/` or `docs/proposals/`, which are not excluded from git: commit it only if you want it in the repo.
 
-For a fleet, in `shepherd/_fleet/` under the common git dir (shared by all worktrees): `<slug>.json` (the dispatch mode, each slice's dependencies, files, base, branch, worktree, and session, and the lead's phase) and `worktrees/<slug>-slice-N/`.
+For a fleet, in `shepherd/_fleet/` under the common git dir (shared by all worktrees): `<slug>.json` (the dispatch mode, each slice's dependencies, files, implementer model and effort, base, branch, worktree, and session, and the lead's phase) and `worktrees/<slug>-slice-N/`.
 
 Older versions kept this in `.claude/shepherd/` in the work tree. The first shepherd command or hook in that worktree moves it to the git dir.
 

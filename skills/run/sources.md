@@ -25,8 +25,11 @@ Parse the argument:
   settled: record them with `$SHEPHERD decision` instead of asking again. After `init`, write
   `source.md` with `$SHEPHERD source <path>[#slice-N]` (with an anchor it keeps only the verdict,
   that slice, and the rules, impact map, decisions, and recommendation). With an anchor, read the
-  `source.md` it prints, not the whole proposal. Use the ticket it names, if any, as `--issue`
-  or `--jira`.
+  `source.md` it prints, not the whole proposal. If the slice has an
+  `- **Implementer:** <model>[ effort <level>]` line, run
+  `$SHEPHERD set implementer_model=<model>`, plus `implementer_effort=<level>` when it names one.
+  This session stays the planner on the user's model. Use the ticket it names, if any, as
+  `--issue` or `--jira`.
 - GitHub issue (a number, `#N`, or a github.com issue URL) →
   `gh issue view <N> --json title,body,comments,labels,state`
 - GitHub PR → `gh pr view <N> --json title,body,headRefName,comments,reviews`, check out its
