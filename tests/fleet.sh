@@ -203,7 +203,7 @@ picked() { jq -c '[.slices | to_entries[] | select(.value.session != null and .v
 gates() { jq -r '[.slices[] | .gate // "-"] | join(" ")' "$1/.git/shepherd/_fleet/plan.json"; }
 gate_rc() { { sh "$1" fleet gate --timeout 0; echo "rc=$?"; } | xargs; }
 quiet() { [[ "$({ sh "$1" fleet wait --timeout 0; echo "rc=$?"; } | xargs)" == "no fleet change after 0s rc=3" ]]; }
-calm() { [[ "$({ sh "$1" fleet wait --timeout 0; echo "rc=$?"; } | xargs)" == "handled without the lead: "*" no change needs the lead after 0s rc=3" ]]; }
+wait_rc() { { sh "$1" fleet wait --timeout 0; echo "rc=$?"; } | xargs; }
 xstart() { repo "$1"; CLAUDE_CODE_ENTRYPOINT=claude-desktop sh "$1" fleet start "$P" "${@:2}"; }
 slice_wt() { jq -r --arg n "$2" '.slices[$n].worktree' "$1/.git/shepherd/_fleet/plan.json"; }
 slice_set() { local r="$1" n="$2"; shift 2; (cd "$(slice_wt "$r" "$n")" && bash "$CLI" init >/dev/null && bash "$CLI" set "$@"); }
@@ -235,7 +235,7 @@ slice_done "$E"
 enext=$(sh "$E" fleet next)
 ok "next opens a stacked gated slice on its dependency and prints no start line" '[[ "$enext" == "opened slice-2 on fleet/plan/slice-1" && "$(git -C "$(ewt 2)" rev-parse HEAD)" == "$(git -C "$(ewt 1)" rev-parse HEAD)" && "$(gates "$E")" == "open open closed open closed" ]]'
 ok "an opened gate releases its session with the base" '[[ "$(gate_rc "$(ewt 2)")" == "gate open: base fleet/plan/slice-1 rc=0" ]]'
-ok "the lead opening a gate does not wake it" 'calm "$E"'
+ok "the lead opening a gate does not wake it" '[[ "$(wait_rc "$E")" == "handled without the lead: slice-1: running/- -> ready/done no change needs the lead after 0s rc=3" ]]'
 ok "both modes pick the same slices, next keeps app dispatch without the env" '[[ "$(picked "$E")" == "$(picked "$F")" && "$(picked "$F")" == *slice-1* && ! -e "$FAKE/forbidden.log" ]]'
 K="$T/k"; xstart "$K" --max 1 >/dev/null
 ok "a free slice stays gated while slots are full" '[[ "$(gates "$K")" == "open closed closed closed closed" ]]'
@@ -360,7 +360,6 @@ jq --arg id "$sid" 'map(if .sessionId == $id then .state = "blocked" else . end)
 sh "$(cw 2)" set phase=implement
 card=$(sh "$U" fleet card)
 ok "a stalled slice prints attach and not a log" '[[ "$card" == *"slice-2 stalled action: tell the user"* && "$card" == *"attach: claude attach ${sid:0:8}"* ]]'
-wait_rc() { { sh "$1" fleet wait --timeout 0; echo "rc=$?"; } | xargs; }
 M="$T/m"; repo "$M"; sh "$M" fleet start "$P" --max 3 >/dev/null; sh "$M" fleet wait --timeout 0 >/dev/null
 git -C "$(slice_wt "$M" 1)" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
 slice_set "$M" 1 phase=done pr:=31
@@ -377,9 +376,14 @@ ok "a timeout names the changes it handled without the lead" '[[ "$(wait_rc "$N"
 slice_set "$N" 2 phase=done pr:=42
 ok "the first time every slice is ready wakes the lead" '[[ "$(wait_rc "$N")" == "slice-2: running/- -> ready/done rc=0" ]]'
 echo MERGED > "$FAKE/pr-41"
-ok "a merge after the report stays quiet" 'calm "$N"'
+ok "a merge after the report stays quiet" '[[ "$(wait_rc "$N")" == "handled without the lead: slice-1: ready/done -> merged/done no change needs the lead after 0s rc=3" ]]'
 echo MERGED > "$FAKE/pr-42"
 ok "the last merge wakes the lead" '[[ "$(wait_rc "$N")" == "slice-2: ready/done -> merged/done rc=0" ]]'
+mkdir "$T/p4"; printf '### slice-1: r\n- **Depends on:** none\n- **Files:** `a`\n### slice-2: q\n- **Depends on:** slice-1\n- **Files:** `a`, `b`\n### slice-3: p\n- **Depends on:** none\n- **Files:** `a`\n' > "$T/p4/plan.md"
+R="$T/r4"; repo "$R"; sh "$R" fleet start "$T/p4/plan.md" --max 3 >/dev/null; sh "$R" fleet wait --timeout 0 >/dev/null
+git -C "$(slice_wt "$R" 1)" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+slice_set "$R" 1 phase=done pr:=95
+ok "a pending slice the dispatched dependent still blocks does not wake the lead" '[[ "$(wait_rc "$R")" == "dispatched slice-2 on fleet/plan/slice-1 ("*") handled without the lead: slice-1: running/- -> ready/done no change needs the lead after 0s rc=3" ]]'
 
 printf '### slice-1: bottom\n- **Depends on:** none\n- **Files:** `a.sh`\n### slice-2: middle\n- **Depends on:** slice-1\n- **Files:** `a.sh`\n### slice-3: top\n- **Depends on:** slice-2\n- **Files:** `a.sh`\n' > "$T/chain.md"
 CH="$T/chain"; repo "$CH"; sh "$CH" fleet start "$T/chain.md" --max 3 >/dev/null

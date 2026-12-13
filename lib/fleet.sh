@@ -494,7 +494,10 @@ fleet_changed() {
   if grep -Eq ' -> (ready|merged)/' <<<"$changed" && ! fleet_stacked "$rows"; then
     next=$(fleet_next "$record") || exit 1
     next=$(grep -vx 'nothing to dispatch' <<<"$next")
-    [[ -z "$next" ]] || out+="${out:+$'\n'}$next"
+    if [[ -n "$next" ]]; then
+      out+="${out:+$'\n'}$next"
+      rows=$(fleet_rows "$record") || exit 1
+    fi
   fi
   if fleet_mechanical "$changed" "$rows" "$old" "$out"; then
     [[ -z "$out" ]] || echo "$out"
