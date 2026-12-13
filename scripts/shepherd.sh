@@ -43,7 +43,6 @@
 #   after-merge                        once merged: fetch, switch to the target branch, fast-forward
 #   prove-fails -- TEST COMMAND        run the command on the merge base with only the branch's changed
 #                                      test files copied in; exit 0 if it fails there, 1 if it passes
-#   source-commit FILE                 commit an uncommitted write-up (the run's source) on this branch
 #   verify-skills [--changed]          list .claude/skills/*/verify.json as skill, kind, run (tab-separated);
 #                                      --changed keeps those whose covers match the branch diff, with
 #                                      `stale` when a covered file changed after synced_at
@@ -763,9 +762,11 @@ diagnose_outside_repo() {
 
 # A diagnosis and a proposal share one guarded slot per worktree:
 # _diagnose/active.json. Its `kind` picks the docs dir and template; a file
-# without `kind` is a diagnosis from an older version.
+# without `kind` is a diagnosis from an older version. The write-up is a local
+# working file: its docs dir goes in the common git dir's info/exclude, so every
+# worktree ignores it and the repo's .gitignore stays as it is.
 guarded_session() {
-  local kind="$1" sub="$2" slug="" root dir file writeup scratch existing docs template active_kind
+  local kind="$1" sub="$2" slug="" root dir file writeup scratch existing docs template active_kind exclude
   local usage="$kind start --slug SLUG | status | end" noun=diagnosis
   [[ "$kind" == propose ]] && noun=proposal
   docs="docs/diagnoses"; template="diagnosis.md"
@@ -792,6 +793,9 @@ guarded_session() {
       existing=$(find "$root/$docs" -maxdepth 1 -name "*-$slug.md" | head -1)
       writeup=${existing:-"$root/$docs/$(date +%Y-%m-%d)-$slug.md"}
       [[ -f "$writeup" ]] || cp "$PLUGIN_ROOT/templates/$template" "$writeup"
+      exclude="$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+      mkdir -p "$(dirname "$exclude")"
+      grep -qsxF -- "/$docs/" "$exclude" || printf '%s\n' "/$docs/" >>"$exclude"
       jq -n --arg kind "$noun" --arg slug "$slug" --arg writeup "$writeup" --arg docs "$root/$docs" \
         --arg scratch "$scratch" --arg now "$(shepherd_now)" \
         '{kind: $kind, slug: $slug, writeup: $writeup, docs_dir: $docs, scratch: $scratch, started: $now}' >"$file"
@@ -989,26 +993,6 @@ cmd_prove_fails() {
   (( rc != 0 ))
 }
 
-# A fleet slice reads the proposal from the main checkout, outside its own
-# worktree, so that file is left alone.
-cmd_source_commit() {
-  require_active
-  local file="${1%%#*}" abs scope title
-  [[ -f "$file" ]] || die "source-commit FILE: no file $file"
-  abs=$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")
-  [[ "$abs" == "$(cd "$(shepherd_root)" && pwd -P)/"* ]] || { echo "$file is outside this worktree; not committed"; return 0; }
-  git check-ignore -q -- "$abs" && ! git ls-files --error-unmatch -- "$abs" >/dev/null 2>&1 \
-    && { echo "$file is ignored by git; not committed"; return 0; }
-  [[ -n "$(git status --porcelain -- "$abs")" ]] || { echo "$file is already committed"; return 0; }
-  scope=$(basename "$(dirname "$abs")")
-  title=$(sed -n '1s/^# [^:]*: *//p' "$abs")
-  [[ -n "$title" ]] || title=$(basename "$abs" .md)
-  git add -- "$abs" && git commit --quiet -m "docs($scope): $title" -- "$abs" || die "could not commit $file"
-  cmd_decision --title "source committed" --decision "committed $file as $(git rev-parse --short HEAD)" \
-    --why "the write-up was not committed; the branch carries its own source"
-  echo "committed $file"
-}
-
 VERIFY_JSON_VALID='type == "object" and (.kind == "app" or .kind == "formal")
   and (.run | type == "string" and length > 0)
   and (.covers | type == "array" and all(type == "string" and length > 0))
@@ -1185,6 +1169,7 @@ run_gate() {
     echo "target: $(shepherd_get target_branch)"
     echo "then: push the cleared commit. When pr is none, open the PR against target and set pr:=<number>. Then set phase=waiting_ci and run watch in the background."
     echo "watch: wait-ci"
+    echo "pr text: the PR title, body, and replies cite only files on the target branch, issues, and URLs. Describe a proposal or diagnosis source in its own words (title, scope, acceptance criteria), never by its docs/proposals/ or docs/diagnoses/ path, slice number, or a state file (state.json, decisions.md, brief.md, plan.md, source.md)."
     return
   fi
   if [[ -z "$(shepherd_get policy_base_dir)" ]]; then
@@ -1323,7 +1308,6 @@ case "$sub" in
   wait-ci) cmd_wait_ci "$@" ;;
   after-merge) cmd_after_merge ;;
   prove-fails) cmd_prove_fails "$@" ;;
-  source-commit) cmd_source_commit "$@" ;;
   verify-skills) cmd_verify_skills "$@" ;;
   usage) cmd_usage "$@" ;;
   diagnose|propose) guarded_session "$sub" "$@" ;;

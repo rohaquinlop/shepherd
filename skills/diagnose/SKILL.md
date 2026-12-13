@@ -75,7 +75,7 @@ Diagnose the reported symptom only. Report a side issue in one line under **Fix 
 Stop when the root cause is confirmed, or when the remaining checks need someone else (then status is `root cause likely` or `not found`, with the open checks and their owners).
 
 1. Complete the write-up in the shape of the template it was created from: status, symptom, evidence, environment checked, hypotheses, root cause, reproduction, ruled out, assumptions to confirm, open checks, fix direction (no code), acceptance criteria, deadlines, next session.
-2. `$SHEPHERD diagnose end` to lift the guard. The write-up and scratch dir stay.
+2. `$SHEPHERD diagnose end` to lift the guard. The write-up and scratch dir stay. The write-up stays untracked: `diagnose start` adds `docs/diagnoses/` to the repository's local ignore file. Never commit it.
 3. Tell the user, in a few bullets: the verdict (confirmed, likely, or not found), the evidence for it, what is still open and who owns it, and the next step: `/shepherd:run <write-up path>` in a new session. Offer to post it to the ticket only as a draft the user sends.
 
 ## Never

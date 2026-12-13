@@ -132,6 +132,26 @@ for c in $'git commit -m "a\nb" && gh pr merge 1' $'git commit -m "a\nb" && rm -
   ok "hook denies after a multi-line quote: ${c//$'\n'/\\n}" 'denied "$c"'
 done
 
+# 3b. PR text never cites local-only files
+mkdir -p "$W/docs/proposals" "$T/r/docs/proposals"; echo x >"$W/docs/proposals/x.md"; echo y >"$T/r/docs/proposals/y.md"
+git -C "$T/r" add docs; commit "$T/r" -m prop; git -C "$T/r" push -q origin main
+printf 'Implements docs/proposals/x.md#slice-2.\n' >"$T/body-local.md"
+printf 'Fixes #68. See docs/proposals/y.md and https://example.com/a.\n' >"$T/body-ok.md"
+ok "hook denies a PR body file naming an untracked proposal, and names it" \
+  'probe "gh pr create --title t --body-file $T/body-local.md" | grep -q "docs/proposals/x.md"'
+for c in 'gh pr create --title t --body "see decisions.md"' 'gh pr edit 3 -b "notes in .git/shepherd/feat__x"' \
+  'gh pr comment 3 --body="from brief.md"' "gh pr create --title 'per source.md' --body x" \
+  'gh pr create -t "see decisions.md" -b x' "gh pr create -t t -F $T/body-local.md" "gh pr edit 3 --body-file=$T/body-local.md" \
+  "gh pr create --title=state.json --body x" \
+  $'gh pr create --title t --body "$(cat <<\'EOF\'\nSee .claude/worktrees/a (local).\nEOF\n)"'; do
+  ok "hook denies PR text naming a local-only path: ${c//$'\n'/\\n}" 'denied "$c"'
+done
+ok "hook allows a PR body naming a target-branch file, an issue, or a URL" \
+  '! denied "gh pr create -B docs/proposals/x.md --title t --body ok" && ! denied $'"'"'cat <<<x\ngh pr create --title t --body ok\necho decisions.md'"'"' && ! denied "gh pr create --title t --body-file $T/body-ok.md" && ! denied "gh pr create --base fleet/x/slice-9 --title t --body \"Fixes #68\""'
+ok "hook denies shepherd reply with a file naming a local-only path" \
+  'denied "bash $CLI reply 12 $T/body-local.md" && ! denied "bash $CLI reply 12 $T/body-ok.md"'
+rm -rf "$W/docs"
+
 # 4. no jq on PATH
 mkdir "$T/bin"; for b in cat dirname git; do ln -s "$(command -v "$b")" "$T/bin/$b"; done
 nojq() { jq -n --arg c "$2" '{tool_input:{command:$c}}' | (cd "$1" && PATH="$T/bin" "$BASH" "$HOOKS/pre-push.sh" 2>/dev/null); }

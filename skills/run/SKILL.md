@@ -31,7 +31,6 @@ threads | reply COMMENT_ID FILE | resolve THREAD_ID
 wait-review [--timeout SECONDS]
 wait-ci [--timeout SECONDS]
 wait-merge [--timeout SECONDS] | after-merge
-source-commit FILE
 ```
 
 ## The contract
@@ -118,10 +117,7 @@ Before every phase change, run `$SHEPHERD set phase=<phase>`.
   `gh repo view --json isEmpty -q .isEmpty` prints `true`.
 - Init with the source: `$SHEPHERD init --issue N`, `--pr N`, or `--jira KEY`, plus `--url <link>`
   when there is one, and `--target <base>` for a fleet slice. Free text needs no flag.
-- For a diagnosis or proposal source, run `$SHEPHERD source-commit <path>` right after `init`. It
-  commits the write-up as the branch's first commit (`docs(proposals): <title>` or
-  `docs(diagnoses): <title>`) when it is untracked or modified, records a decision, and leaves it
-  alone when it is already committed or outside this worktree (a fleet slice).
+- A diagnosis or proposal write-up is a local file, never committed: do not stage it.
 - For Jira and pasted sources, write the story to a file outside this repository (title, description,
   acceptance criteria, and comments, verbatim), then `$SHEPHERD source <file>`. The review bundle
   reads `source.md`. GitHub issues are re-fetched live instead. Do not write into the state dir,
@@ -188,7 +184,7 @@ the review needs a new review or an exemption.
 
 `next` prints the step. Do that, then run `$SHEPHERD next` again.
 
-On `push`, push the cleared commit. Never force-push. Do the `then:` line. Run the `watch:` line in the background: `$SHEPHERD wait-ci`. It waits until the PR has checks and they finish, and prints only the failing ones. Do not poll.
+On `push`, push the cleared commit. Never force-push. Do the `then:` line. Follow the `pr text:` line in the PR title, body, and every reply: the PreToolUse hook denies `gh pr create`, `gh pr edit`, `gh pr comment`, and `$SHEPHERD reply` when their text names a local-only path. Run the `watch:` line in the background: `$SHEPHERD wait-ci`. It waits until the PR has checks and they finish, and prints only the failing ones. Do not poll.
 
 On `triage`, run `$SHEPHERD threads` and read every thread before you decide. A comment is evidence, not an acceptance criterion. A valid one is fixed, reviewed, and pushed. An invalid one is replied with the evidence (`$SHEPHERD reply <comment-id> <file>`, then `$SHEPHERD resolve <thread-id>`). Write the reply to a file so quotes never reach the shell. One you cannot test is an interrupt. A design trade-off is settled as in *Decide by default*. When `hosted:` is not `none`, read `hosted-review.md` and follow it. When a hosted reviewer comments on a new head, `$SHEPHERD set hosted_rounds:=<previous value + 1>`.
 

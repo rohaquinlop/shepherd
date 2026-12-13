@@ -29,7 +29,7 @@ Parse the argument:
   `- **Implementer:** <model>[ effort <level>]` line, run
   `$SHEPHERD set implementer_model=<model>`, plus `implementer_effort=<level>` when it names one.
   This session stays the planner on the user's model. Use the ticket it names, if any, as
-  `--issue` or `--jira`.
+  `--issue` or `--jira`. The PR carries the slice's title, never `slice-N of <path>`.
 - GitHub issue (a number, `#N`, or a github.com issue URL) →
   `gh issue view <N> --json title,body,comments,labels,state`
 - GitHub PR → `gh pr view <N> --json title,body,headRefName,comments,reviews`, check out its

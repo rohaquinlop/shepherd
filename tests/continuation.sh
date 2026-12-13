@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # After a push and a merge-ready PR: wait-ci, wait-merge, after-merge,
-# source-commit of a write-up, and empty repositories, on throwaway repos with a
+# a write-up source, and empty repositories, on throwaway repos with a
 # local bare origin and a stub `gh` that prints the PR state from a file, or the
 # next check state from $T/ci.
 # usage: bash tests/continuation.sh [shepherd checkout]   (default: this checkout)
@@ -142,23 +142,12 @@ ok "after-merge stays put in a fleet slice" \
   'sh "$W" after-merge | grep -q "fleet slice" && [[ "$(git -C "$W" branch --show-current)" == feat/y ]]'
 rm "$T/r/.git/shepherd/_fleet/s.json"; git -C "$T/r" switch -q main
 
-# 4. source-commit
+# 4. a proposal source makes no commit
 git -C "$T/r" switch -q -c feat/z; sh "$T/r" init >/dev/null 2>&1
 mkdir -p "$T/r/docs/proposals"; P="$T/r/docs/proposals/2026-01-01-idea.md"
-printf '# Proposal: Add the idea\n\nbody\n' >"$P"
-echo staged >"$T/r/s.txt"; git -C "$T/r" add s.txt
-git -C "$T/r" config user.name t; git -C "$T/r" config user.email t@t
-ok "source-commit commits an untracked write-up" 'sh "$T/r" source-commit docs/proposals/2026-01-01-idea.md | grep -q committed'
-ok "commit subject is docs(proposals): <title>" '[[ "$(git -C "$T/r" log -1 --format=%s)" == "docs(proposals): Add the idea" ]]'
-ok "commit holds only the write-up" '[[ "$(git -C "$T/r" show --name-only --format= HEAD)" == docs/proposals/2026-01-01-idea.md ]] && git -C "$T/r" diff --cached --name-only | grep -qx s.txt'
-ok "source-commit records a decision" 'grep -q "source committed" "$T/r/.git/shepherd/feat__z/decisions.md"'
-ok "source-commit leaves a committed write-up alone" 'sh "$T/r" source-commit "$P" | grep -q "already committed" && [[ "$(git -C "$T/r" log -1 --format=%s)" == "docs(proposals): Add the idea" ]]'
-echo more >>"$P"
-ok "source-commit commits a modified write-up" 'sh "$T/r" source-commit "$P#slice-1" | grep -q committed && [[ -z "$(git -C "$T/r" status --porcelain -- "$P")" ]]'
-printf 'docs/ignored.md\n' >>"$T/r/.git/info/exclude"; printf '# Proposal: Hidden\n' >"$T/r/docs/ignored.md"
-ok "source-commit reports an ignored write-up" 'sh "$T/r" source-commit "$T/r/docs/ignored.md" | grep -q "ignored by git"'
-printf '# Proposal: Outside\n' >"$T/outside.md"; head=$(git -C "$T/r" rev-parse HEAD)
-ok "source-commit skips a file outside the worktree" 'sh "$T/r" source-commit "$T/outside.md" | grep -q "outside this worktree" && [[ "$(git -C "$T/r" rev-parse HEAD)" == "$head" ]]'
+printf '# Proposal: Add the idea\n\nbody\n' >"$P"; head=$(git -C "$T/r" rev-parse HEAD)
+ok "source-commit is gone" '! sh "$T/r" source-commit "$P" >/dev/null 2>&1'
+ok "a proposal source makes no commit" 'sh "$T/r" source "$P" >/dev/null && [[ "$(git -C "$T/r" rev-parse HEAD)" == "$head" ]] && ! git -C "$T/r" log --format=%s | grep -q "^docs(proposals)"'
 
 # 5. empty repository
 git init -q --bare "$T/empty.git"; git clone -q "$T/empty.git" "$T/e" 2>/dev/null
